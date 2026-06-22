@@ -67,8 +67,13 @@ name = "decode_benchmark"
 harness = false
 
 [[bench]]
+name = "decomposer_benchmark"
+harness = false
+
+[[bench]]
 name = "ci_benchmark"
 harness = false
+
 
 [dependencies]
 rand = "0.9"
