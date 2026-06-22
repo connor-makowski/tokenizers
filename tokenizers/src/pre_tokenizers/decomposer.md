@@ -67,7 +67,7 @@ Repeating sequences of identical characters (e.g., lines, visual dividers, heade
 ### Future Extensions for Advanced Vocabulary Collapse
 * **Multi-Character Run Collapsing**: Targeting repeating multi-character patterns (e.g., `abcabcabc` collapsed to `abc` with a `REPEAT_SEQUENCE(count=3)` operator).
 * **Regex-Based Value Folding**: Folding predictable entities (dates, IP addresses, hashes) into a generic template base (e.g., `[DATE_TEMPLATE]`) with variable digit arguments.
-* **Morphological Lemma Folding**: Decomposing words into a lemma base (e.g., `hablar`) and grammatical modifiers (e.g., `PAST_TENSE`, `PLURAL`) for multilingual vocabulary compression.
+* **Morphological Lemma Folding & Other Decomposition**: Decomposing words into a lemma base (e.g., `hablar`) and grammatical modifiers (e.g., `PAST_TENSE`, `PLURAL`) for multilingual vocabulary compression. This can be extended using other machine learning models or heuristic mapping algorithms to dynamically break down input words across tenses, subjects, moods, and aspects. 
 
 ---
 
@@ -187,6 +187,11 @@ Decomposer Representation:
 * **The Caveat (Internal Repeat Splitting vs. Short runs)**: 
   * Because the Decomposer automatically identifies and splits out repeating character runs (like a 12-space indent) into standalone pieces *before* capitalization or serialization modifiers are processed, a long repeat prefix (3+ spaces) will not shift the offset indices of the following word. For example, `"            return"` is split internally into `"            "` (repeat) and `"return"` (non-repeat), meaning the keyword `"return"` is processed relative to index 0.
   * However, **short runs of spaces (1 or 2 spaces)** are not classified as repeats, so they are not split. If a short space run is prepended to a word (e.g., `"  Return"`), it remains a single piece. The space run shifts the starting character of the word to index 2, consuming 2 characters of the 16-character modifier budget (`pos <= 15`). For extremely long words or compound words, this offset shift can push late letters beyond index 15, causing their capitalization or diacritics to be lost.
+
+### 3. Operator Splitting (split_operators)
+By default, the Decomposer splits prepended PUA operator prefixes into their own separate splits/tokens:
+* **`split_operators = true` (Default)**: A piece like `"Hello"` is decomposed and split into `["\u{E100}", "hello"]`. A repeat piece like `"######"` is decomposed and split into `["\u{E206}", "#"]`. This keeps the PUA operators separate from the canonical base words, which is useful for downstream language modeling or subword vocabulary learning.
+* **`split_operators = false`**: Operators are kept inline prepended to their canonical base. For example, `"Hello"` becomes `"\u{E100}hello"`, and `"######"` becomes `"\u{E206}#"`.
 
 ---
 

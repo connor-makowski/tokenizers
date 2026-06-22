@@ -97,7 +97,6 @@ impl DecoderState {
 /// PUA modifier codepoints at the start of each token are decoded into `Mod`
 /// values.  Modifiers are applied to the accumulated base string in order:
 /// `CAPITALIZE` → `SERIALIZE` → `REPEAT`.
-///
 /// # Flags
 ///
 /// Mirror those of the pre-tokenizer:
@@ -111,6 +110,7 @@ pub struct DecomposerDecoder {
     pub capitalize: bool,
     pub repeat: bool,
     pub serialize: bool,
+    pub split_operators: bool,
 }
 
 impl Default for DecomposerDecoder {
@@ -119,13 +119,19 @@ impl Default for DecomposerDecoder {
             capitalize: true,
             repeat: true,
             serialize: true,
+            split_operators: true,
         }
     }
 }
 
 impl DecomposerDecoder {
-    pub fn new(capitalize: bool, repeat: bool, serialize: bool) -> Self {
-        Self { capitalize, repeat, serialize }
+    pub fn new(capitalize: bool, repeat: bool, serialize: bool, split_operators: bool) -> Self {
+        Self {
+            capitalize,
+            repeat,
+            serialize,
+            split_operators,
+        }
     }
 }
 
@@ -187,7 +193,7 @@ mod tests {
 
     #[test]
     fn test_capitalize_single_token() {
-        let dec = DecomposerDecoder::new(true, false, false);
+        let dec = DecomposerDecoder::new(true, false, false, false);
         // CAPITALIZE(pos) = 0xE100 + pos×16
         assert_eq!(decode(&["\u{E140}\u{E150}\u{E160}testxyz"], &dec), "testXYZ");
         assert_eq!(decode(&["\u{E100}hello"], &dec), "Hello");
@@ -197,7 +203,7 @@ mod tests {
 
     #[test]
     fn test_capitalize_split_tokens() {
-        let dec = DecomposerDecoder::new(true, false, false);
+        let dec = DecomposerDecoder::new(true, false, false, false);
         assert_eq!(
             decode(&["\u{E140}\u{E150}\u{E160}", "testxyz"], &dec),
             "testXYZ"
@@ -210,14 +216,14 @@ mod tests {
 
     #[test]
     fn test_repeat_single_token() {
-        let dec = DecomposerDecoder::new(false, true, false);
+        let dec = DecomposerDecoder::new(false, true, false, false);
         // REPEAT(pos=0, count) = 0xE200 + count
         assert_eq!(decode(&["\u{E206}#"], &dec), "######");
         assert_eq!(decode(&["\u{E203}a"], &dec), "aaa");
     }
     #[test]
     fn test_multiple_repeats_single_token() {
-        let dec = DecomposerDecoder::new(false, true, false);
+        let dec = DecomposerDecoder::new(false, true, false, false);
         // REPEAT(pos=1, count=3) = 0xE213
         // REPEAT(pos=3, count=4) = 0xE234
         // base = "abcde" -> expand 'b' (pos 1) 3 times, 'd' (pos 3) 4 times
@@ -229,7 +235,7 @@ mod tests {
 
     #[test]
     fn test_repeat_split_tokens() {
-        let dec = DecomposerDecoder::new(false, true, false);
+        let dec = DecomposerDecoder::new(false, true, false, false);
         assert_eq!(decode(&["\u{E206}", "#"], &dec), "######");
         assert_eq!(decode(&["\u{E206}#", "hello"], &dec), "######hello");
         assert_eq!(decode(&["\u{E206}", "#", "hello"], &dec), "######hello");
@@ -237,7 +243,7 @@ mod tests {
 
     #[test]
     fn test_serialize_single_token() {
-        let dec = DecomposerDecoder::new(false, false, true);
+        let dec = DecomposerDecoder::new(false, false, true, false);
         // SERIALIZE(pos=3, Acute=1) = 0xE031
         assert_eq!(decode(&["\u{E031}cafe"], &dec), "café");
         // SERIALIZE(pos=2, Diaeresis=4) = 0xE024
@@ -246,13 +252,13 @@ mod tests {
 
     #[test]
     fn test_serialize_split_tokens() {
-        let dec = DecomposerDecoder::new(false, false, true);
+        let dec = DecomposerDecoder::new(false, false, true, false);
         assert_eq!(decode(&["\u{E031}", "cafe"], &dec), "café");
     }
 
     #[test]
     fn test_combined_serialize_and_capitalize() {
-        let dec = DecomposerDecoder::new(true, false, true);
+        let dec = DecomposerDecoder::new(true, false, true, false);
         // SERIALIZE(3,Acute)=E031, CAPITALIZE(0..3)=E100/E110/E120/E130, base="cafe"
         assert_eq!(
             decode(&["\u{E031}\u{E100}\u{E110}\u{E120}\u{E130}cafe"], &dec),
@@ -262,15 +268,16 @@ mod tests {
 
     #[test]
     fn test_plain_tokens_unchanged() {
-        let dec = DecomposerDecoder::new(true, true, true);
+        let dec = DecomposerDecoder::new(true, true, true, false);
         assert_eq!(decode(&["hello", " ", "world"], &dec), "hello world");
     }
 
     #[test]
     fn test_serde() {
-        let dec = DecomposerDecoder::new(true, false, true);
+        let dec = DecomposerDecoder::new(true, false, true, true);
         let s = serde_json::to_string(&dec).unwrap();
         assert!(s.contains("\"type\":\"DecomposerDecoder\""));
+        assert!(s.contains("\"split_operators\":true"));
         let dec2: DecomposerDecoder = serde_json::from_str(&s).unwrap();
         assert_eq!(dec, dec2);
     }

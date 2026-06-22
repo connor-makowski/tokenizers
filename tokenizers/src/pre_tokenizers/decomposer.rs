@@ -326,6 +326,7 @@ pub struct Decomposer {
     pub capitalize: bool,
     pub repeat: bool,
     pub serialize: bool,
+    pub split_operators: bool,
 }
 
 impl Default for Decomposer {
@@ -334,13 +335,19 @@ impl Default for Decomposer {
             capitalize: true,
             repeat: true,
             serialize: true,
+            split_operators: true,
         }
     }
 }
 
 impl Decomposer {
-    pub fn new(capitalize: bool, repeat: bool, serialize: bool) -> Self {
-        Self { capitalize, repeat, serialize }
+    pub fn new(capitalize: bool, repeat: bool, serialize: bool, split_operators: bool) -> Self {
+        Self {
+            capitalize,
+            repeat,
+            serialize,
+            split_operators,
+        }
     }
 }
 
@@ -349,6 +356,29 @@ impl PreTokenizer for Decomposer {
         let capitalize = self.capitalize;
         let repeat = self.repeat;
         let serialize = self.serialize;
+        let split_operators = self.split_operators;
+
+        let split_processed = |processed: NormalizedString| -> Result<Vec<NormalizedString>> {
+            let mut prefix_len = 0;
+            for c in processed.get().chars() {
+                if Mod::from_pua_char(c).is_some() {
+                    prefix_len += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if split_operators && prefix_len > 0 {
+                let op_ns = processed
+                    .slice(Range::Normalized(0..prefix_len))
+                    .ok_or("Failed to slice operators")?;
+                let base_ns = processed
+                    .slice(Range::Normalized(prefix_len..processed.len()))
+                    .ok_or("Failed to slice base")?;
+                Ok(vec![op_ns, base_ns])
+            } else {
+                Ok(vec![processed])
+            }
+        };
 
         pretokenized.split(|_, ns| {
             let text = ns.get().to_owned();
@@ -357,7 +387,7 @@ impl PreTokenizer for Decomposer {
             }
 
             if !repeat {
-                return Ok(vec![process_piece(ns, capitalize, serialize)?]);
+                return Ok(split_processed(process_piece(ns, capitalize, serialize)?)?);
             }
 
             let boundaries = find_repeat_boundaries(&text);
@@ -366,7 +396,7 @@ impl PreTokenizer for Decomposer {
             }
 
             if boundaries.len() == 1 && !boundaries[0].2 {
-                return Ok(vec![process_piece(ns, capitalize, serialize)?]);
+                return Ok(split_processed(process_piece(ns, capitalize, serialize)?)?);
             }
 
             let mut pieces: Vec<(NormalizedString, bool)> = Vec::with_capacity(boundaries.len());
@@ -384,9 +414,20 @@ impl PreTokenizer for Decomposer {
                     let repeat_char = piece_text.chars().next().unwrap();
                     let count = piece_text.chars().count();
                     apply_repeat_transform(&mut piece, repeat_char, count);
-                    results.push(piece);
+                    if split_operators {
+                        let op_ns = piece
+                            .slice(Range::Normalized(0..3))
+                            .ok_or("Failed to slice repeat operator")?;
+                        let base_ns = piece
+                            .slice(Range::Normalized(3..piece.len()))
+                            .ok_or("Failed to slice repeat base")?;
+                        results.push(op_ns);
+                        results.push(base_ns);
+                    } else {
+                        results.push(piece);
+                    }
                 } else {
-                    results.push(process_piece(piece, capitalize, serialize)?);
+                    results.extend(split_processed(process_piece(piece, capitalize, serialize)?)?);
                 }
             }
 
@@ -412,7 +453,7 @@ mod tests {
 
     #[test]
     fn test_capitalize_basic() {
-        let pretok = Decomposer::new(true, false, false);
+        let pretok = Decomposer::new(true, false, false, false);
         // CAPITALIZE(pos) = 0xE000 + 1×256 + pos×16 = 0xE100 + pos×16
         assert_eq!(
             normalized_splits("testXYZ", &pretok),
@@ -429,7 +470,7 @@ mod tests {
 
     #[test]
     fn test_repeat_basic() {
-        let pretok = Decomposer::new(false, true, false);
+        let pretok = Decomposer::new(false, true, false, false);
         // REPEAT(pos=0, count) = 0xE000 + 2×256 + 0×16 + count = 0xE200 + count
         assert_eq!(normalized_splits("######", &pretok), vec!["\u{E206}#"]);
         assert_eq!(normalized_splits("hello", &pretok), vec!["hello"]);
@@ -449,7 +490,7 @@ mod tests {
 
     #[test]
     fn test_serialize_basic() {
-        let pretok = Decomposer::new(false, false, true);
+        let pretok = Decomposer::new(false, false, true, false);
         // SERIALIZE(pos, kind) = 0xE000 + 0×256 + pos×16 + arg
         // Acute=0x1: café → pos=3, arg=1 → 0xE031
         assert_eq!(normalized_splits("café", &pretok), vec!["\u{E031}cafe"]);
@@ -460,7 +501,7 @@ mod tests {
 
     #[test]
     fn test_capitalize_and_serialize() {
-        let pretok = Decomposer::new(true, false, true);
+        let pretok = Decomposer::new(true, false, true, false);
         // CAFÉ: SERIALIZE(3, Acute=1)=E031, then CAPITALIZE(0)=E100..CAPITALIZE(3)=E130
         assert_eq!(
             normalized_splits("CAFÉ", &pretok),
@@ -470,7 +511,7 @@ mod tests {
 
     #[test]
     fn test_all_flags() {
-        let pretok = Decomposer::new(true, true, true);
+        let pretok = Decomposer::new(true, true, true, false);
         assert_eq!(
             normalized_splits("testXYZ", &pretok),
             vec!["\u{E140}\u{E150}\u{E160}testxyz"]
@@ -496,7 +537,7 @@ mod tests {
 
     #[test]
     fn test_no_flags() {
-        let pretok = Decomposer::new(false, false, false);
+        let pretok = Decomposer::new(false, false, false, false);
         assert_eq!(normalized_splits("testXYZ", &pretok), vec!["testXYZ"]);
         assert_eq!(normalized_splits("######", &pretok), vec!["######"]);
         assert_eq!(normalized_splits("café", &pretok), vec!["café"]);
@@ -504,7 +545,7 @@ mod tests {
 
     #[test]
     fn test_repeat_boundary_flush() {
-        let pretok = Decomposer::new(false, true, false);
+        let pretok = Decomposer::new(false, true, false, false);
         assert_eq!(normalized_splits("##abc##", &pretok), vec!["##abc##"]);
         assert_eq!(
             normalized_splits("###abc###", &pretok),
@@ -548,12 +589,37 @@ mod tests {
     }
 
     #[test]
+    fn test_split_operators_default() {
+        let pretok = Decomposer::default(); // default split_operators = true
+        assert_eq!(
+            normalized_splits("testXYZ", &pretok),
+            vec!["\u{E140}\u{E150}\u{E160}", "testxyz"]
+        );
+        assert_eq!(
+            normalized_splits("Hello", &pretok),
+            vec!["\u{E100}", "hello"]
+        );
+        assert_eq!(
+            normalized_splits("######hello", &pretok),
+            vec!["\u{E206}", "#", "hello"]
+        );
+        assert_eq!(
+            normalized_splits("café", &pretok),
+            vec!["\u{E031}", "cafe"]
+        );
+        assert_eq!(
+            normalized_splits("CAFÉ", &pretok),
+            vec!["\u{E031}\u{E100}\u{E110}\u{E120}\u{E130}", "cafe"]
+        );
+    }
+
+    #[test]
     fn test_encode_decode_cycle() {
         use crate::decoders::decomposer::DecomposerDecoder;
         use crate::tokenizer::{PreTokenizer, Decoder};
 
-        let pretok = Decomposer::new(true, true, true);
-        let decoder = DecomposerDecoder::new(true, true, true);
+        let pretok = Decomposer::new(true, true, true, false);
+        let decoder = DecomposerDecoder::new(true, true, true, false);
 
         let input = "####---=====++++++";
         let mut pretokenized = PreTokenizedString::from(input);
@@ -575,10 +641,38 @@ mod tests {
     }
 
     #[test]
+    fn test_encode_decode_cycle_with_split() {
+        use crate::decoders::decomposer::DecomposerDecoder;
+        use crate::tokenizer::{PreTokenizer, Decoder};
+
+        let pretok = Decomposer::new(true, true, true, true);
+        let decoder = DecomposerDecoder::new(true, true, true, true);
+
+        let input = "####---=====++++++";
+        let mut pretokenized = PreTokenizedString::from(input);
+        pretok.pre_tokenize(&mut pretokenized).unwrap();
+
+        let tokens: Vec<String> = pretokenized
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+
+        assert_eq!(
+            tokens,
+            vec!["\u{E204}", "#", "\u{E203}", "-", "\u{E205}", "=", "\u{E206}", "+"]
+        );
+
+        let decoded = decoder.decode(tokens).unwrap();
+        assert_eq!(decoded, input);
+    }
+
+    #[test]
     fn test_serde() {
-        let pretok = Decomposer::new(true, false, true);
+        let pretok = Decomposer::new(true, false, true, true);
         let s = serde_json::to_string(&pretok).unwrap();
         assert!(s.contains("\"type\":\"Decomposer\""));
+        assert!(s.contains("\"split_operators\":true"));
         let pretok2: Decomposer = serde_json::from_str(&s).unwrap();
         assert_eq!(pretok, pretok2);
     }
