@@ -175,3 +175,22 @@ pub fn word_piece_decoder(
     ))),
   }
 }
+
+#[napi]
+pub fn decomposer_decoder(
+  capitalize: Option<bool>,
+  repeat: Option<bool>,
+  serialize: Option<bool>,
+  split_operators: Option<bool>,
+) -> Decoder {
+  let capitalize = capitalize.unwrap_or(true);
+  let repeat = repeat.unwrap_or(true);
+  let serialize = serialize.unwrap_or(true);
+  let split_operators = split_operators.unwrap_or(true);
+
+  Decoder {
+    decoder: Some(Arc::new(RwLock::new(
+      tk::decoders::decomposer::DecomposerDecoder::new(capitalize, repeat, serialize, split_operators).into(),
+    ))),
+  }
+}

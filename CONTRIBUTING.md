@@ -63,7 +63,16 @@ pip install maturin       # if not already installed
 maturin develop           # fast rebuild of the extension module
 ```
 
-### 4. Run benchmarks
+### 4. Build and test the Node.js bindings
+
+```bash
+cd bindings/node
+npm i             # install devDependencies including napi-rs CLI
+npm run build     # build the native addon (.node) with napi-rs
+make test         # run the Jest test suite
+```
+
+### 5. Run benchmarks
 
 ```bash
 cd tokenizers

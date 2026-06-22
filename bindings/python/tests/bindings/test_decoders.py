@@ -9,6 +9,7 @@ from tokenizers.decoders import (
     ByteLevel,
     Decoder,
     Metaspace,
+    Decomposer,
     Sequence,
     WordPiece,
     ByteFallback,
@@ -106,6 +107,35 @@ class TestFuse:
     def test_decoding(self):
         decoder = Fuse()
         assert decoder.decode(["My", " na", "me"]) == "My name"
+
+
+class TestDecomposer:
+    def test_instantiate(self):
+        assert Decomposer() is not None
+        assert Decomposer(capitalize=True, repeat=True, serialize=True, split_operators=True) is not None
+        assert isinstance(Decomposer(), Decoder)
+        assert isinstance(Decomposer(), Decomposer)
+        assert isinstance(pickle.loads(pickle.dumps(Decomposer())), Decomposer)
+
+    def test_can_modify(self):
+        decoder = Decomposer(capitalize=False, repeat=False, serialize=False, split_operators=False)
+        assert decoder.capitalize == False
+        assert decoder.repeat == False
+        assert decoder.serialize == False
+        assert decoder.split_operators == False
+
+        decoder.capitalize = True
+        assert decoder.capitalize == True
+        decoder.repeat = True
+        assert decoder.repeat == True
+        decoder.serialize = True
+        assert decoder.serialize == True
+        decoder.split_operators = True
+        assert decoder.split_operators == True
+
+    def test_decoding(self):
+        decoder = Decomposer(capitalize=True, repeat=True, serialize=True, split_operators=True)
+        assert decoder.decode(["\uE100", "hello", " ", "\uE100", "world"]) == "Hello World"
 
 
 class TestStrip:

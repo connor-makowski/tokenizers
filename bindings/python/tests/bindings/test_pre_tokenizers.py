@@ -7,6 +7,7 @@ from tokenizers.pre_tokenizers import (
     BertPreTokenizer,
     ByteLevel,
     CharDelimiterSplit,
+    Decomposer,
     Digits,
     FixedLength,
     Metaspace,
@@ -87,6 +88,31 @@ class TestBertPreTokenizer:
         assert isinstance(BertPreTokenizer(), PreTokenizer)
         assert isinstance(BertPreTokenizer(), BertPreTokenizer)
         assert isinstance(pickle.loads(pickle.dumps(BertPreTokenizer())), BertPreTokenizer)
+
+
+class TestDecomposer:
+    def test_instantiate(self):
+        assert Decomposer() is not None
+        assert Decomposer(capitalize=True, repeat=True, serialize=True, split_operators=True) is not None
+        assert isinstance(Decomposer(), PreTokenizer)
+        assert isinstance(Decomposer(), Decomposer)
+        assert isinstance(pickle.loads(pickle.dumps(Decomposer())), Decomposer)
+
+    def test_can_modify(self):
+        pretok = Decomposer(capitalize=False, repeat=False, serialize=False, split_operators=False)
+        assert pretok.capitalize == False
+        assert pretok.repeat == False
+        assert pretok.serialize == False
+        assert pretok.split_operators == False
+
+        pretok.capitalize = True
+        assert pretok.capitalize == True
+        pretok.repeat = True
+        assert pretok.repeat == True
+        pretok.serialize = True
+        assert pretok.serialize == True
+        pretok.split_operators = True
+        assert pretok.split_operators == True
 
 
 class TestMetaspace:

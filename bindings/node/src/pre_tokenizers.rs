@@ -253,3 +253,22 @@ pub fn digits_pre_tokenizer(individual_digits: Option<bool>) -> PreTokenizer {
     ))),
   }
 }
+
+#[napi]
+pub fn decomposer_pre_tokenizer(
+  capitalize: Option<bool>,
+  repeat: Option<bool>,
+  serialize: Option<bool>,
+  split_operators: Option<bool>,
+) -> PreTokenizer {
+  let capitalize = capitalize.unwrap_or(true);
+  let repeat = repeat.unwrap_or(true);
+  let serialize = serialize.unwrap_or(true);
+  let split_operators = split_operators.unwrap_or(true);
+
+  PreTokenizer {
+    pretok: Some(Arc::new(RwLock::new(
+      tk::pre_tokenizers::decomposer::Decomposer::new(capitalize, repeat, serialize, split_operators).into(),
+    ))),
+  }
+}

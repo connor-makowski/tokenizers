@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tk::normalizer::SplitDelimiterBehavior;
 use tk::pre_tokenizers::bert::BertPreTokenizer;
 use tk::pre_tokenizers::byte_level::ByteLevel;
+use tk::pre_tokenizers::decomposer::Decomposer;
 use tk::pre_tokenizers::delimiter::CharDelimiterSplit;
 use tk::pre_tokenizers::digits::Digits;
 use tk::pre_tokenizers::fixed_length::FixedLength;
@@ -98,6 +99,10 @@ impl PyPreTokenizer {
                         }
                         PreTokenizerWrapper::FixedLength(_) => {
                             Py::new(py, (PyFixedLength {}, base))?
+                                .into_any()
+                        }
+                        PreTokenizerWrapper::Decomposer(_) => {
+                            Py::new(py, (PyDecomposer {}, base))?
                                 .into_any()
                         }
                     },
@@ -825,6 +830,90 @@ impl PyDigits {
     }
 }
 
+/// Decomposer pre-tokenizer
+///
+/// Args:
+///     capitalize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to emit CAPITALIZE instructions and lowercase the base.
+///     repeat (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to emit REPEAT instructions and collapse runs of 3+ identical characters.
+///     serialize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to emit SERIALIZE instructions and strip combining diacritical marks.
+///     split_operators (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to split the decomposed operators into separate tokens.
+///
+/// Example::
+///
+///     >>> from tokenizers.pre_tokenizers import Decomposer
+///     >>> pre_tokenizer = Decomposer(capitalize=True, repeat=True, serialize=True, split_operators=True)
+///     >>> pre_tokenizer.pre_tokenize_str("Hello")
+///     [('\uE100', (0, 1)), ('hello', (0, 5))]
+///
+#[pyclass(extends=PyPreTokenizer, module = "tokenizers.pre_tokenizers", name = "Decomposer")]
+pub struct PyDecomposer {}
+#[pymethods]
+impl PyDecomposer {
+    #[getter]
+    fn get_capitalize(self_: PyRef<Self>) -> bool {
+        getter!(self_, Decomposer, capitalize)
+    }
+
+    #[setter]
+    fn set_capitalize(self_: PyRef<Self>, capitalize: bool) {
+        setter!(self_, Decomposer, capitalize, capitalize);
+    }
+
+    #[getter]
+    fn get_repeat(self_: PyRef<Self>) -> bool {
+        getter!(self_, Decomposer, repeat)
+    }
+
+    #[setter]
+    fn set_repeat(self_: PyRef<Self>, repeat: bool) {
+        setter!(self_, Decomposer, repeat, repeat);
+    }
+
+    #[getter]
+    fn get_serialize(self_: PyRef<Self>) -> bool {
+        getter!(self_, Decomposer, serialize)
+    }
+
+    #[setter]
+    fn set_serialize(self_: PyRef<Self>, serialize: bool) {
+        setter!(self_, Decomposer, serialize, serialize);
+    }
+
+    #[getter]
+    fn get_split_operators(self_: PyRef<Self>) -> bool {
+        getter!(self_, Decomposer, split_operators)
+    }
+
+    #[setter]
+    fn set_split_operators(self_: PyRef<Self>, split_operators: bool) {
+        setter!(self_, Decomposer, split_operators, split_operators);
+    }
+
+    #[new]
+    #[pyo3(
+        signature = (capitalize = true, repeat = true, serialize = true, split_operators = true),
+        text_signature = "(self, capitalize=True, repeat=True, serialize=True, split_operators=True)"
+    )]
+    fn new(
+        capitalize: bool,
+        repeat: bool,
+        serialize: bool,
+        split_operators: bool,
+    ) -> PyClassInitializer<Self> {
+        PyClassInitializer::<PyPreTokenizer>::from(PyPreTokenizer::from(Decomposer::new(
+            capitalize,
+            repeat,
+            serialize,
+            split_operators,
+        )))
+        .add_subclass(PyDecomposer {})
+    }
+}
+
 /// This pre-tokenizer splits the text into fixed length chunks as used
 /// [here](https://www.biorxiv.org/content/10.1101/2023.01.11.523679v1.full)
 ///
@@ -1059,6 +1148,8 @@ pub mod pre_tokenizers {
     #[pymodule_export]
     pub use super::PyCharDelimiterSplit;
     #[pymodule_export]
+    pub use super::PyDecomposer;
+    #[pymodule_export]
     pub use super::PyDigits;
     #[pymodule_export]
     pub use super::PyFixedLength;
@@ -1083,6 +1174,7 @@ pub mod pre_tokenizers {
 #[cfg(test)]
 mod test {
     use pyo3::prelude::*;
+    use tk::pre_tokenizers::decomposer::Decomposer;
     use tk::pre_tokenizers::sequence::Sequence;
     use tk::pre_tokenizers::whitespace::{Whitespace, WhitespaceSplit};
     use tk::pre_tokenizers::PreTokenizerWrapper;
@@ -1097,6 +1189,10 @@ mod test {
             let py_norm = PyPreTokenizer::new(Whitespace {}.into());
             let py_wsp = py_norm.get_as_subtype(py).unwrap();
             assert_eq!("Whitespace", py_wsp.bind(py).get_type().qualname().unwrap());
+
+            let py_norm = PyPreTokenizer::new(Decomposer::default().into());
+            let py_dec = py_norm.get_as_subtype(py).unwrap();
+            assert_eq!("Decomposer", py_dec.bind(py).get_type().qualname().unwrap());
         })
     }
 
