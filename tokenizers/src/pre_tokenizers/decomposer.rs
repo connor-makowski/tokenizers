@@ -6,120 +6,35 @@ use crate::normalizer::Range;
 use crate::tokenizer::{NormalizedString, PreTokenizedString, PreTokenizer, Result};
 use crate::{OffsetReferential, OffsetType};
 
-/// The diacritical modification applied by a `SERIALIZE` instruction.
-///
-/// Maps to the `arg` nibble in the PUA codepoint `\uE0[pos][arg]`.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SerializeKind {
-    Tilde,       // 0x0
-    Acute,       // 0x1
-    Grave,       // 0x2
-    Circumflex,  // 0x3
-    Diaeresis,   // 0x4
-    Macron,      // 0x5
-    DotAbove,    // 0x6
-    RingAbove,   // 0x7
-    DoubleAcute, // 0x8
-    Caron,       // 0x9
-    CommaBelow,  // 0xA
-    Cedilla,     // 0xB
-    Ogonek,      // 0xC
-}
-
-impl SerializeKind {
-    pub fn to_arg(&self) -> u8 {
-        match self {
-            SerializeKind::Tilde       => 0x0,
-            SerializeKind::Acute       => 0x1,
-            SerializeKind::Grave       => 0x2,
-            SerializeKind::Circumflex  => 0x3,
-            SerializeKind::Diaeresis   => 0x4,
-            SerializeKind::Macron      => 0x5,
-            SerializeKind::DotAbove    => 0x6,
-            SerializeKind::RingAbove   => 0x7,
-            SerializeKind::DoubleAcute => 0x8,
-            SerializeKind::Caron       => 0x9,
-            SerializeKind::CommaBelow  => 0xA,
-            SerializeKind::Cedilla     => 0xB,
-            SerializeKind::Ogonek      => 0xC,
-        }
-    }
-
-    pub fn from_arg(arg: u8) -> Option<Self> {
-        Some(match arg {
-            0x0 => SerializeKind::Tilde,
-            0x1 => SerializeKind::Acute,
-            0x2 => SerializeKind::Grave,
-            0x3 => SerializeKind::Circumflex,
-            0x4 => SerializeKind::Diaeresis,
-            0x5 => SerializeKind::Macron,
-            0x6 => SerializeKind::DotAbove,
-            0x7 => SerializeKind::RingAbove,
-            0x8 => SerializeKind::DoubleAcute,
-            0x9 => SerializeKind::Caron,
-            0xA => SerializeKind::CommaBelow,
-            0xB => SerializeKind::Cedilla,
-            0xC => SerializeKind::Ogonek,
-            _ => return None,
-        })
-    }
-
-    pub fn from_combining(c: char) -> Option<Self> {
-        Some(match c as u32 {
-            0x0303 => SerializeKind::Tilde,
-            0x0301 => SerializeKind::Acute,
-            0x0300 => SerializeKind::Grave,
-            0x0302 => SerializeKind::Circumflex,
-            0x0308 => SerializeKind::Diaeresis,
-            0x0304 => SerializeKind::Macron,
-            0x0307 => SerializeKind::DotAbove,
-            0x030A => SerializeKind::RingAbove,
-            0x030B => SerializeKind::DoubleAcute,
-            0x030C => SerializeKind::Caron,
-            0x0326 => SerializeKind::CommaBelow,
-            0x0327 => SerializeKind::Cedilla,
-            0x0328 => SerializeKind::Ogonek,
-            _ => return None,
-        })
-    }
-
-    pub fn combining_char(&self) -> char {
-        match self {
-            SerializeKind::Tilde       => '\u{0303}',
-            SerializeKind::Acute       => '\u{0301}',
-            SerializeKind::Grave       => '\u{0300}',
-            SerializeKind::Circumflex  => '\u{0302}',
-            SerializeKind::Diaeresis   => '\u{0308}',
-            SerializeKind::Macron      => '\u{0304}',
-            SerializeKind::DotAbove    => '\u{0307}',
-            SerializeKind::RingAbove   => '\u{030A}',
-            SerializeKind::DoubleAcute => '\u{030B}',
-            SerializeKind::Caron       => '\u{030C}',
-            SerializeKind::CommaBelow  => '\u{0326}',
-            SerializeKind::Cedilla     => '\u{0327}',
-            SerializeKind::Ogonek      => '\u{0328}',
-        }
-    }
-}
-
 /// A single modifier instruction produced during pre-tokenization.
 ///
-/// Each variant encodes as one PUA codepoint `\uE[fn][pos][arg]`:
+/// Instructions are encoded as a multi-character sequence consisting of an
+/// operator character followed by numeric parameters:
+/// - Numeric Parameters (`U+E000` to `U+E0FF`): encode values from 0 to 255 (value = codepoint - `0xE000`).
+/// - Operators (`U+E100` to `U+EFFF`): action opcodes that consume a fixed number of subsequent parameters.
 ///
-/// ```text
-/// codepoint = 0xE000 + fn×256 + pos×16 + arg
-/// ```
-///
-/// - `SERIALIZE` (fn=0): apply a diacritical mark to the character at `pos`.
-/// - `CAPITALIZE` (fn=1): uppercase the character at `pos`.
-/// - `REPEAT` (fn=2): expand the character at `pos` to `count` total copies.
-///
-/// `to_pua_char` returns `None` when `pos` or `arg` would exceed 4 bits (> 0xF).
-#[derive(Clone, Debug)]
+/// - `CAPITALIZE` (`\u{E100}`): uppercase the character at `pos` (parameter 1).
+/// - `TILDE` (`\u{E101}`), `ACUTE` (`\u{E102}`), ..., `OGONEK` (`\u{E10D}`): apply the corresponding combining diacritical mark to the character at `pos`.
+/// - `REPEAT` (`\u{E200}`): expand the character at `pos` (parameter 1) to `count` (parameter 2) copies.
+/// - `MULTIREPEAT` (`\u{E201}`): expand the sequence of characters from `start` (parameter 1) to `end` (parameter 2) to `count` (parameter 3) copies.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Mod {
-    Serialize(usize, SerializeKind),
     Capitalize(usize),
+    Tilde(usize),
+    Acute(usize),
+    Grave(usize),
+    Circumflex(usize),
+    Diaeresis(usize),
+    Macron(usize),
+    DotAbove(usize),
+    RingAbove(usize),
+    DoubleAcute(usize),
+    Caron(usize),
+    CommaBelow(usize),
+    Cedilla(usize),
+    Ogonek(usize),
     Repeat(usize, usize),
+    MultiRepeat(usize, usize, usize),
 }
 
 pub fn is_pua(c: char) -> bool {
@@ -128,11 +43,93 @@ pub fn is_pua(c: char) -> bool {
 }
 
 impl Mod {
-    /// Creates a `SERIALIZE` mod from a Unicode combining character.
+    /// Creates a `SERIALIZE` kind mod from a Unicode combining character.
     ///
     /// Returns `None` for combining characters outside the known set.
     pub fn from_combining(c: char, pos: usize) -> Option<Self> {
-        SerializeKind::from_combining(c).map(|kind| Mod::Serialize(pos, kind))
+        Some(match c as u32 {
+            0x0303 => Mod::Tilde(pos),
+            0x0301 => Mod::Acute(pos),
+            0x0300 => Mod::Grave(pos),
+            0x0302 => Mod::Circumflex(pos),
+            0x0308 => Mod::Diaeresis(pos),
+            0x0304 => Mod::Macron(pos),
+            0x0307 => Mod::DotAbove(pos),
+            0x030A => Mod::RingAbove(pos),
+            0x030B => Mod::DoubleAcute(pos),
+            0x030C => Mod::Caron(pos),
+            0x0326 => Mod::CommaBelow(pos),
+            0x0327 => Mod::Cedilla(pos),
+            0x0328 => Mod::Ogonek(pos),
+            _ => return None,
+        })
+    }
+
+    pub fn pos(&self) -> usize {
+        match self {
+            Mod::Capitalize(pos) => *pos,
+            Mod::Tilde(pos) => *pos,
+            Mod::Acute(pos) => *pos,
+            Mod::Grave(pos) => *pos,
+            Mod::Circumflex(pos) => *pos,
+            Mod::Diaeresis(pos) => *pos,
+            Mod::Macron(pos) => *pos,
+            Mod::DotAbove(pos) => *pos,
+            Mod::RingAbove(pos) => *pos,
+            Mod::DoubleAcute(pos) => *pos,
+            Mod::Caron(pos) => *pos,
+            Mod::CommaBelow(pos) => *pos,
+            Mod::Cedilla(pos) => *pos,
+            Mod::Ogonek(pos) => *pos,
+            Mod::Repeat(pos, _) => *pos,
+            Mod::MultiRepeat(start, _, _) => *start,
+        }
+    }
+
+    pub fn combining_char(&self) -> Option<char> {
+        Some(match self {
+            Mod::Tilde(_)       => '\u{0303}',
+            Mod::Acute(_)       => '\u{0301}',
+            Mod::Grave(_)       => '\u{0300}',
+            Mod::Circumflex(_)  => '\u{0302}',
+            Mod::Diaeresis(_)   => '\u{0308}',
+            Mod::Macron(_)      => '\u{0304}',
+            Mod::DotAbove(_)    => '\u{0307}',
+            Mod::RingAbove(_)   => '\u{030A}',
+            Mod::DoubleAcute(_) => '\u{030B}',
+            Mod::Caron(_)       => '\u{030C}',
+            Mod::CommaBelow(_)  => '\u{0326}',
+            Mod::Cedilla(_)     => '\u{0327}',
+            Mod::Ogonek(_)      => '\u{0328}',
+            _ => return None,
+        })
+    }
+
+    pub fn is_serialize(&self) -> bool {
+        match self {
+            Mod::Tilde(_) |
+            Mod::Acute(_) |
+            Mod::Grave(_) |
+            Mod::Circumflex(_) |
+            Mod::Diaeresis(_) |
+            Mod::Macron(_) |
+            Mod::DotAbove(_) |
+            Mod::RingAbove(_) |
+            Mod::DoubleAcute(_) |
+            Mod::Caron(_) |
+            Mod::CommaBelow(_) |
+            Mod::Cedilla(_) |
+            Mod::Ogonek(_) => true,
+            _ => false,
+        }
+    }
+
+    pub fn is_capitalize(&self) -> bool {
+        matches!(self, Mod::Capitalize(_))
+    }
+
+    pub fn is_repeat(&self) -> bool {
+        matches!(self, Mod::Repeat(_, _) | Mod::MultiRepeat(_, _, _))
     }
 
     /// Encodes this modifier as a sequence of PUA codepoints.
@@ -141,22 +138,116 @@ impl Mod {
     pub fn to_pua_string(&self) -> Option<String> {
         let mut s = String::new();
         match self {
-            Mod::Serialize(pos, kind) => {
-                let pos_u32 = *pos as u32;
-                let kind_u32 = kind.to_arg() as u32;
-                if pos_u32 > 0xFF || kind_u32 > 0xFF {
-                    return None;
-                }
-                s.push(char::from_u32(0xE102)?);
-                s.push(char::from_u32(0xE000 + pos_u32)?);
-                s.push(char::from_u32(0xE000 + kind_u32)?);
-            }
             Mod::Capitalize(pos) => {
                 let pos_u32 = *pos as u32;
                 if pos_u32 > 0xFF {
                     return None;
                 }
+                s.push(char::from_u32(0xE100)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::Tilde(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
                 s.push(char::from_u32(0xE101)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::Acute(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE102)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::Grave(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE103)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::Circumflex(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE104)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::Diaeresis(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE105)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::Macron(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE106)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::DotAbove(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE107)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::RingAbove(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE108)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::DoubleAcute(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE109)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::Caron(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE10A)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::CommaBelow(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE10B)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::Cedilla(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE10C)?);
+                s.push(char::from_u32(0xE000 + pos_u32)?);
+            }
+            Mod::Ogonek(pos) => {
+                let pos_u32 = *pos as u32;
+                if pos_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE10D)?);
                 s.push(char::from_u32(0xE000 + pos_u32)?);
             }
             Mod::Repeat(pos, count) => {
@@ -165,8 +256,20 @@ impl Mod {
                 if pos_u32 > 0xFF || count_u32 > 0xFF {
                     return None;
                 }
-                s.push(char::from_u32(0xE100)?);
+                s.push(char::from_u32(0xE200)?);
                 s.push(char::from_u32(0xE000 + pos_u32)?);
+                s.push(char::from_u32(0xE000 + count_u32)?);
+            }
+            Mod::MultiRepeat(start, end, count) => {
+                let start_u32 = *start as u32;
+                let end_u32 = *end as u32;
+                let count_u32 = *count as u32;
+                if start_u32 > 0xFF || end_u32 > 0xFF || count_u32 > 0xFF {
+                    return None;
+                }
+                s.push(char::from_u32(0xE201)?);
+                s.push(char::from_u32(0xE000 + start_u32)?);
+                s.push(char::from_u32(0xE000 + end_u32)?);
                 s.push(char::from_u32(0xE000 + count_u32)?);
             }
         }
@@ -185,54 +288,66 @@ impl Mod {
             let c = chars[idx];
             let cp = c as u32;
             if cp >= 0xE100 && cp <= 0xEFFF {
-                match cp {
-                    0xE100 => {
-                        // REPEAT: needs 2 parameters
-                        if idx + 2 >= chars.len() {
-                            return None;
-                        }
-                        let p1 = chars[idx + 1] as u32;
-                        let p2 = chars[idx + 2] as u32;
-                        if p1 < 0xE000 || p1 > 0xE0FF || p2 < 0xE000 || p2 > 0xE0FF {
-                            return None;
-                        }
-                        let pos = (p1 - 0xE000) as usize;
-                        let count = (p2 - 0xE000) as usize;
-                        mods.push(Mod::Repeat(pos, count));
-                        idx += 3;
-                    }
-                    0xE101 => {
-                        // CAPITALIZE: needs 1 parameter
-                        if idx + 1 >= chars.len() {
-                            return None;
-                        }
-                        let p1 = chars[idx + 1] as u32;
-                        if p1 < 0xE000 || p1 > 0xE0FF {
-                            return None;
-                        }
-                        let pos = (p1 - 0xE000) as usize;
-                        mods.push(Mod::Capitalize(pos));
-                        idx += 2;
-                    }
-                    0xE102 => {
-                        // SERIALIZE: needs 2 parameters
-                        if idx + 2 >= chars.len() {
-                            return None;
-                        }
-                        let p1 = chars[idx + 1] as u32;
-                        let p2 = chars[idx + 2] as u32;
-                        if p1 < 0xE000 || p1 > 0xE0FF || p2 < 0xE000 || p2 > 0xE0FF {
-                            return None;
-                        }
-                        let pos = (p1 - 0xE000) as usize;
-                        let arg = (p2 - 0xE000) as u8;
-                        let kind = SerializeKind::from_arg(arg)?;
-                        mods.push(Mod::Serialize(pos, kind));
-                        idx += 3;
-                    }
-                    _ => {
+                if cp >= 0xE100 && cp <= 0xE10F {
+                    // 1-parameter operator: E100 to E10D
+                    if idx + 1 >= chars.len() {
                         return None;
                     }
+                    let p1 = chars[idx + 1] as u32;
+                    if p1 < 0xE000 || p1 > 0xE0FF {
+                        return None;
+                    }
+                    let pos = (p1 - 0xE000) as usize;
+                    match cp {
+                        0xE100 => mods.push(Mod::Capitalize(pos)),
+                        0xE101 => mods.push(Mod::Tilde(pos)),
+                        0xE102 => mods.push(Mod::Acute(pos)),
+                        0xE103 => mods.push(Mod::Grave(pos)),
+                        0xE104 => mods.push(Mod::Circumflex(pos)),
+                        0xE105 => mods.push(Mod::Diaeresis(pos)),
+                        0xE106 => mods.push(Mod::Macron(pos)),
+                        0xE107 => mods.push(Mod::DotAbove(pos)),
+                        0xE108 => mods.push(Mod::RingAbove(pos)),
+                        0xE109 => mods.push(Mod::DoubleAcute(pos)),
+                        0xE10A => mods.push(Mod::Caron(pos)),
+                        0xE10B => mods.push(Mod::CommaBelow(pos)),
+                        0xE10C => mods.push(Mod::Cedilla(pos)),
+                        0xE10D => mods.push(Mod::Ogonek(pos)),
+                        _ => return None, // reserved
+                    }
+                    idx += 2;
+                } else if cp == 0xE200 {
+                    // REPEAT: needs 2 parameters
+                    if idx + 2 >= chars.len() {
+                        return None;
+                    }
+                    let p1 = chars[idx + 1] as u32;
+                    let p2 = chars[idx + 2] as u32;
+                    if p1 < 0xE000 || p1 > 0xE0FF || p2 < 0xE000 || p2 > 0xE0FF {
+                        return None;
+                    }
+                    let pos = (p1 - 0xE000) as usize;
+                    let count = (p2 - 0xE000) as usize;
+                    mods.push(Mod::Repeat(pos, count));
+                    idx += 3;
+                } else if cp == 0xE201 {
+                    // MULTIREPEAT: needs 3 parameters
+                    if idx + 3 >= chars.len() {
+                        return None;
+                    }
+                    let p1 = chars[idx + 1] as u32;
+                    let p2 = chars[idx + 2] as u32;
+                    let p3 = chars[idx + 3] as u32;
+                    if p1 < 0xE000 || p1 > 0xE0FF || p2 < 0xE000 || p2 > 0xE0FF || p3 < 0xE000 || p3 > 0xE0FF {
+                        return None;
+                    }
+                    let start = (p1 - 0xE000) as usize;
+                    let end = (p2 - 0xE000) as usize;
+                    let count = (p3 - 0xE000) as usize;
+                    mods.push(Mod::MultiRepeat(start, end, count));
+                    idx += 4;
+                } else {
+                    return None;
                 }
             } else if cp >= 0xE000 && cp <= 0xE0FF {
                 // Standalone numeric reference is invalid
@@ -243,6 +358,45 @@ impl Mod {
         }
         Some((mods, idx))
     }
+}
+
+fn find_multichar_repeats(text: &str) -> Option<(usize, usize, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let len = chars.len();
+    if len < 4 {
+        return None;
+    }
+    
+    for pat_len in (2..=len/2).rev() {
+        for start in 0..=(len - 2 * pat_len) {
+            let pattern = &chars[start..start + pat_len];
+            let mut count = 1;
+            while start + (count + 1) * pat_len <= len {
+                let next_chunk = &chars[start + count * pat_len .. start + (count + 1) * pat_len];
+                if next_chunk == pattern {
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            if count >= 2 {
+                if pattern.iter().all(|&c| c == pattern[0]) {
+                    continue;
+                }
+                // Convert character indices to byte indices
+                let mut byte_indices = Vec::new();
+                for (b_idx, _) in text.char_indices() {
+                    byte_indices.push(b_idx);
+                }
+                byte_indices.push(text.len());
+                
+                let start_byte = byte_indices[start];
+                let end_byte = byte_indices[start + pat_len];
+                return Some((start_byte, end_byte, count));
+            }
+        }
+    }
+    None
 }
 
 /// Finds character run boundaries in text.
@@ -453,16 +607,17 @@ fn process_piece(mut ns: NormalizedString, capitalize: bool, serialize: bool) ->
 /// normalized base token.
 ///
 /// Each word piece is transformed so that the information needed to reconstruct
-/// the original is encoded as single-codepoint PUA instructions, leaving a
+/// the original is encoded as multi-character PUA instruction sequences, leaving a
 /// simplified base for the downstream tokenizer to learn.
 ///
 /// # Instruction encoding
 ///
-/// `codepoint = 0xE000 + fn×256 + pos×16 + arg`
+/// - Numeric Parameters (`U+E000` to `U+E0FF`): encode values from 0 to 255 (value = codepoint - `0xE000`).
+/// - Operators (`U+E100` to `U+EFFF`): action opcodes that consume a fixed number of subsequent parameters.
 ///
-/// - `SERIALIZE` (fn=0): diacritical mark type `arg` on character at `pos`.
-/// - `CAPITALIZE` (fn=1): uppercase character at `pos`.
-/// - `REPEAT` (fn=2): expand character at `pos` to `arg` total copies.
+/// - `REPEAT` (`\u{E100}`): expand the character at `pos` (parameter 1) to `count` (parameter 2) copies.
+/// - `CAPITALIZE` (`\u{E101}`): uppercase the character at `pos` (parameter 1).
+/// - `SERIALIZE` (`\u{E102}`): apply a combining diacritical mark of type `kind` (parameter 2) to character at `pos` (parameter 1).
 ///
 /// # Flags
 ///
@@ -525,9 +680,9 @@ impl PreTokenizer for Decomposer {
                 while char_idx < prefix_chars.len() {
                     let cp = prefix_chars[char_idx] as u32;
                     let num_chars = match cp {
-                        0xE100 => 3, // REPEAT: operator + 2 parameters
-                        0xE101 => 2, // CAPITALIZE: operator + 1 parameter
-                        0xE102 => 3, // SERIALIZE: operator + 2 parameters
+                        0xE100..=0xE10F => 2, // 1-parameter operator: operator + 1 parameter
+                        0xE200 => 3,          // REPEAT: operator + 2 parameters
+                        0xE201 => 4,          // MULTIREPEAT: operator + 3 parameters
                         _ => 1,
                     };
                     let end_char_idx = std::cmp::min(char_idx + num_chars, prefix_chars.len());
@@ -562,9 +717,19 @@ impl PreTokenizer for Decomposer {
         pretokenized.split(|i, mut ns| {
             // Check if this split index is part of a split repeat run
             if repeat {
-                if let Some(&(start, end, c)) = split_repeats.iter().find(|&&(start, end, _)| i >= start && i < end) {
+                if let Some(&(start, end, mut c)) = split_repeats.iter().find(|&&(start, end, _)| i >= start && i < end) {
                     if i == start {
+                        let mut is_upper = false;
+                        if capitalize && c.is_uppercase() {
+                            is_upper = true;
+                            c = c.to_lowercase().next().unwrap();
+                        }
                         apply_split_repeat_transform(&mut ns, c, end - start);
+                        if is_upper {
+                            if let Some(cap_pua) = Mod::Capitalize(0).to_pua_string() {
+                                ns.prepend(&cap_pua);
+                            }
+                        }
                         return split_processed(ns);
                     } else {
                         // Discard subsequent splits in the repeat run
@@ -576,6 +741,38 @@ impl PreTokenizer for Decomposer {
             let text = ns.get().to_owned();
             if text.is_empty() {
                 return Ok(vec![]);
+            }
+
+            if repeat {
+                if let Some((start, end, count)) = find_multichar_repeats(&text) {
+                    let pat_len = end - start;
+                    let repeat_end = start + count * pat_len;
+                    
+                    let mut parts = Vec::new();
+                    
+                    // 1. Prefix
+                    if start > 0 {
+                        let prefix_ns = ns.slice(Range::Normalized(0..start)).unwrap();
+                        parts.extend(split_processed(process_piece(prefix_ns, capitalize, serialize)?)?);
+                    }
+                    
+                    // 2. Repeat run
+                    let run_ns = ns.slice(Range::Normalized(start..repeat_end)).unwrap();
+                    let mut base_ns = run_ns.slice(Range::Normalized(0..pat_len)).unwrap();
+                    base_ns = process_piece(base_ns, capitalize, serialize)?;
+                    if let Some(mr_pua) = Mod::MultiRepeat(0, pat_len, count).to_pua_string() {
+                        base_ns.prepend(&mr_pua);
+                    }
+                    parts.extend(split_processed(base_ns)?);
+                    
+                    // 3. Suffix
+                    if repeat_end < ns.len() {
+                        let suffix_ns = ns.slice(Range::Normalized(repeat_end..ns.len())).unwrap();
+                        parts.extend(split_processed(process_piece(suffix_ns, capitalize, serialize)?)?);
+                    }
+                    
+                    return Ok(parts);
+                }
             }
 
             if !repeat {
@@ -603,9 +800,19 @@ impl PreTokenizer for Decomposer {
             for (mut piece, is_repeat) in pieces {
                 if is_repeat {
                     let piece_text = piece.get().to_owned();
-                    let repeat_char = piece_text.chars().next().unwrap();
+                    let mut repeat_char = piece_text.chars().next().unwrap();
                     let count = piece_text.chars().count();
+                    let mut is_upper = false;
+                    if capitalize && repeat_char.is_uppercase() {
+                        is_upper = true;
+                        repeat_char = repeat_char.to_lowercase().next().unwrap();
+                    }
                     apply_repeat_transform(&mut piece, repeat_char, count);
+                    if is_upper {
+                        if let Some(cap_pua) = Mod::Capitalize(0).to_pua_string() {
+                            piece.prepend(&cap_pua);
+                        }
+                    }
                     if split_operators {
                         let mut prefix_chars = Vec::new();
                         let mut prefix_len = 0;
@@ -622,9 +829,9 @@ impl PreTokenizer for Decomposer {
                         while char_idx < prefix_chars.len() {
                             let cp = prefix_chars[char_idx] as u32;
                             let num_chars = match cp {
-                                0xE100 => 3,
-                                0xE101 => 2,
-                                0xE102 => 3,
+                                0xE100..=0xE10F => 2,
+                                0xE200 => 3,
+                                0xE201 => 4,
                                 _ => 1,
                             };
                             let end_char_idx = std::cmp::min(char_idx + num_chars, prefix_chars.len());
@@ -676,41 +883,48 @@ mod tests {
         let pretok = Decomposer::new(true, false, false, false);
         assert_eq!(
             normalized_splits("testXYZ", &pretok),
-            vec!["\u{E101}\u{E004}\u{E101}\u{E005}\u{E101}\u{E006}testxyz"]
+            vec!["\u{E100}\u{E004}\u{E100}\u{E005}\u{E100}\u{E006}testxyz"]
         );
         assert_eq!(normalized_splits("hello", &pretok), vec!["hello"]);
-        assert_eq!(normalized_splits("Hello", &pretok), vec!["\u{E101}\u{E000}hello"]);
+        assert_eq!(normalized_splits("Hello", &pretok), vec!["\u{E100}\u{E000}hello"]);
         assert_eq!(
             normalized_splits("ABC", &pretok),
-            vec!["\u{E101}\u{E000}\u{E101}\u{E001}\u{E101}\u{E002}abc"]
+            vec!["\u{E100}\u{E000}\u{E100}\u{E001}\u{E100}\u{E002}abc"]
         );
     }
 
     #[test]
     fn test_repeat_basic() {
         let pretok = Decomposer::new(false, true, false, false);
-        assert_eq!(normalized_splits("######", &pretok), vec!["\u{E100}\u{E000}\u{E006}#"]);
+        assert_eq!(normalized_splits("######", &pretok), vec!["\u{E200}\u{E000}\u{E006}#"]);
         assert_eq!(normalized_splits("hello", &pretok), vec!["hello"]);
         assert_eq!(
             normalized_splits("######hello", &pretok),
-            vec!["\u{E100}\u{E000}\u{E006}#", "hello"]
+            vec!["\u{E200}\u{E000}\u{E006}#", "hello"]
         );
         assert_eq!(normalized_splits("##", &pretok), vec!["##"]);
-        assert_eq!(normalized_splits("###", &pretok), vec!["\u{E100}\u{E000}\u{E003}#"]);
+        assert_eq!(normalized_splits("###", &pretok), vec!["\u{E200}\u{E000}\u{E003}#"]);
         assert_eq!(normalized_splits("aabbc", &pretok), vec!["aabbc"]);
         assert_eq!(
             normalized_splits("aaabbc", &pretok),
-            vec!["\u{E100}\u{E000}\u{E003}a", "bbc"]
+            vec!["\u{E200}\u{E000}\u{E003}a", "bbc"]
         );
-        assert_eq!(normalized_splits("abc", &pretok), vec!["abc"]);
+        assert_eq!(
+            normalized_splits("abcabc", &pretok),
+            vec!["\u{E201}\u{E000}\u{E003}\u{E002}abc"]
+        );
+        assert_eq!(
+            normalized_splits("abcabcabc", &pretok),
+            vec!["\u{E201}\u{E000}\u{E003}\u{E003}abc"]
+        );
     }
 
     #[test]
     fn test_serialize_basic() {
         let pretok = Decomposer::new(false, false, true, false);
-        assert_eq!(normalized_splits("café", &pretok), vec!["\u{E102}\u{E003}\u{E001}cafe"]);
+        assert_eq!(normalized_splits("café", &pretok), vec!["\u{E102}\u{E003}cafe"]);
         assert_eq!(normalized_splits("hello", &pretok), vec!["hello"]);
-        assert_eq!(normalized_splits("naïve", &pretok), vec!["\u{E102}\u{E002}\u{E004}naive"]);
+        assert_eq!(normalized_splits("naïve", &pretok), vec!["\u{E105}\u{E002}naive"]);
     }
 
     #[test]
@@ -718,7 +932,7 @@ mod tests {
         let pretok = Decomposer::new(true, false, true, false);
         assert_eq!(
             normalized_splits("CAFÉ", &pretok),
-            vec!["\u{E102}\u{E003}\u{E001}\u{E101}\u{E000}\u{E101}\u{E001}\u{E101}\u{E002}\u{E101}\u{E003}cafe"]
+            vec!["\u{E102}\u{E003}\u{E100}\u{E000}\u{E100}\u{E001}\u{E100}\u{E002}\u{E100}\u{E003}cafe"]
         );
     }
 
@@ -726,26 +940,43 @@ mod tests {
     fn test_all_flags() {
         let pretok = Decomposer::new(true, true, true, false);
         assert_eq!(
+            normalized_splits("XXX", &pretok),
+            vec!["\u{E100}\u{E000}\u{E200}\u{E000}\u{E003}x"]
+        );
+        let pretok_split = Decomposer::new(true, true, true, true);
+        assert_eq!(
+            normalized_splits("XXX", &pretok_split),
+            vec!["\u{E100}\u{E000}", "\u{E200}\u{E000}\u{E003}", "x"]
+        );
+        assert_eq!(
+            normalized_splits("XXxXXx", &pretok),
+            vec!["\u{E201}\u{E000}\u{E003}\u{E002}\u{E100}\u{E000}\u{E100}\u{E001}xxx"]
+        );
+        assert_eq!(
+            normalized_splits("XXxXXx", &pretok_split),
+            vec!["\u{E201}\u{E000}\u{E003}\u{E002}", "\u{E100}\u{E000}", "\u{E100}\u{E001}", "xxx"]
+        );
+        assert_eq!(
             normalized_splits("testXYZ", &pretok),
-            vec!["\u{E101}\u{E004}\u{E101}\u{E005}\u{E101}\u{E006}testxyz"]
+            vec!["\u{E100}\u{E004}\u{E100}\u{E005}\u{E100}\u{E006}testxyz"]
         );
         assert_eq!(
             normalized_splits("######hello", &pretok),
-            vec!["\u{E100}\u{E000}\u{E006}#", "hello"]
+            vec!["\u{E200}\u{E000}\u{E006}#", "hello"]
         );
         assert_eq!(
             normalized_splits("######Hello", &pretok),
-            vec!["\u{E100}\u{E000}\u{E006}#", "\u{E101}\u{E000}hello"]
+            vec!["\u{E200}\u{E000}\u{E006}#", "\u{E100}\u{E000}hello"]
         );
         assert_eq!(
             normalized_splits("Hi###there", &pretok),
-            vec!["\u{E101}\u{E000}hi", "\u{E100}\u{E000}\u{E003}#", "there"]
+            vec!["\u{E100}\u{E000}hi", "\u{E200}\u{E000}\u{E003}#", "there"]
         );
         assert_eq!(
             normalized_splits("    def", &pretok),
-            vec!["\u{E100}\u{E000}\u{E004} ", "def"]
+            vec!["\u{E200}\u{E000}\u{E004} ", "def"]
         );
-        assert_eq!(normalized_splits("café", &pretok), vec!["\u{E102}\u{E003}\u{E001}cafe"]);
+        assert_eq!(normalized_splits("café", &pretok), vec!["\u{E102}\u{E003}cafe"]);
     }
 
     #[test]
@@ -762,26 +993,13 @@ mod tests {
         assert_eq!(normalized_splits("##abc##", &pretok), vec!["##abc##"]);
         assert_eq!(
             normalized_splits("###abc###", &pretok),
-            vec!["\u{E100}\u{E000}\u{E003}#", "abc", "\u{E100}\u{E000}\u{E003}#"]
+            vec!["\u{E200}\u{E000}\u{E003}#", "abc", "\u{E200}\u{E000}\u{E003}#"]
         );
     }
 
     #[test]
     fn test_pua_roundtrip() {
-        // SERIALIZE: fn=E102, pos=0-255, arg=0-12
-        for pos in 0usize..=255 {
-            for arg in 0u8..=12 {
-                let kind = SerializeKind::from_arg(arg).unwrap();
-                let m = Mod::Serialize(pos, kind);
-                let pua = m.to_pua_string().unwrap();
-                let chars: Vec<char> = pua.chars().collect();
-                let (decoded, consumed) = Mod::parse_mods(&chars).unwrap();
-                assert_eq!(decoded.len(), 1);
-                assert_eq!(consumed, chars.len());
-                assert_eq!(decoded[0].to_pua_string(), Some(pua));
-            }
-        }
-        // CAPITALIZE: fn=E101, pos=0-255
+        // CAPITALIZE: fn=E100, pos=0-255
         for pos in 0usize..=255 {
             let m = Mod::Capitalize(pos);
             let pua = m.to_pua_string().unwrap();
@@ -791,7 +1009,36 @@ mod tests {
             assert_eq!(consumed, chars.len());
             assert_eq!(decoded[0].to_pua_string(), Some(pua));
         }
-        // REPEAT: fn=E100, pos=0-255, count=0-255
+
+        // SERIALIZE kinds: fn=E101-E10D, pos=0-255
+        let serialize_mods_generators = [
+            Mod::Tilde,
+            Mod::Acute,
+            Mod::Grave,
+            Mod::Circumflex,
+            Mod::Diaeresis,
+            Mod::Macron,
+            Mod::DotAbove,
+            Mod::RingAbove,
+            Mod::DoubleAcute,
+            Mod::Caron,
+            Mod::CommaBelow,
+            Mod::Cedilla,
+            Mod::Ogonek,
+        ];
+        for generator in &serialize_mods_generators {
+            for pos in 0usize..=255 {
+                let m = generator(pos);
+                let pua = m.to_pua_string().unwrap();
+                let chars: Vec<char> = pua.chars().collect();
+                let (decoded, consumed) = Mod::parse_mods(&chars).unwrap();
+                assert_eq!(decoded.len(), 1);
+                assert_eq!(consumed, chars.len());
+                assert_eq!(decoded[0].to_pua_string(), Some(pua));
+            }
+        }
+
+        // REPEAT: fn=E200, pos=0-255, count=0-255
         for pos in 0usize..=255 {
             for count in 0usize..=255 {
                 let m = Mod::Repeat(pos, count);
@@ -803,15 +1050,33 @@ mod tests {
                 assert_eq!(decoded[0].to_pua_string(), Some(pua));
             }
         }
+
+        // MULTIREPEAT: fn=E201, start=0-10, end=0-10, count=0-10
+        for start in 0usize..=10 {
+            for end in 0usize..=10 {
+                for count in 0usize..=10 {
+                    let m = Mod::MultiRepeat(start, end, count);
+                    let pua = m.to_pua_string().unwrap();
+                    let chars: Vec<char> = pua.chars().collect();
+                    let (decoded, consumed) = Mod::parse_mods(&chars).unwrap();
+                    assert_eq!(decoded.len(), 1);
+                    assert_eq!(consumed, chars.len());
+                    assert_eq!(decoded[0].to_pua_string(), Some(pua));
+                }
+            }
+        }
+
         // Out-of-range: check invalid characters or missing parameters
         assert!(Mod::parse_mods(&['\u{D7FF}']).unwrap().0.is_empty()); // below PUA range
         assert!(Mod::parse_mods(&['\u{F000}']).unwrap().0.is_empty()); // above PUA range
         // Standalone numeric references at top level are invalid
         assert!(Mod::parse_mods(&['\u{E000}']).is_none());
         // Missing parameter for CAPITALIZE (needs 1 parameter)
-        assert!(Mod::parse_mods(&['\u{E101}']).is_none());
+        assert!(Mod::parse_mods(&['\u{E100}']).is_none());
         // Missing parameter for REPEAT (needs 2 parameters)
-        assert!(Mod::parse_mods(&['\u{E100}', '\u{E000}']).is_none());
+        assert!(Mod::parse_mods(&['\u{E200}', '\u{E000}']).is_none());
+        // Missing parameter for MULTIREPEAT (needs 3 parameters)
+        assert!(Mod::parse_mods(&['\u{E201}', '\u{E000}', '\u{E000}']).is_none());
     }
 
     #[test]
@@ -819,23 +1084,23 @@ mod tests {
         let pretok = Decomposer::default(); // default split_operators = true
         assert_eq!(
             normalized_splits("testXYZ", &pretok),
-            vec!["\u{E101}\u{E004}", "\u{E101}\u{E005}", "\u{E101}\u{E006}", "testxyz"]
+            vec!["\u{E100}\u{E004}", "\u{E100}\u{E005}", "\u{E100}\u{E006}", "testxyz"]
         );
         assert_eq!(
             normalized_splits("Hello", &pretok),
-            vec!["\u{E101}\u{E000}", "hello"]
+            vec!["\u{E100}\u{E000}", "hello"]
         );
         assert_eq!(
             normalized_splits("######hello", &pretok),
-            vec!["\u{E100}\u{E000}\u{E006}", "#", "hello"]
+            vec!["\u{E200}\u{E000}\u{E006}", "#", "hello"]
         );
         assert_eq!(
             normalized_splits("café", &pretok),
-            vec!["\u{E102}\u{E003}\u{E001}", "cafe"]
+            vec!["\u{E102}\u{E003}", "cafe"]
         );
         assert_eq!(
             normalized_splits("CAFÉ", &pretok),
-            vec!["\u{E102}\u{E003}\u{E001}", "\u{E101}\u{E000}", "\u{E101}\u{E001}", "\u{E101}\u{E002}", "\u{E101}\u{E003}", "cafe"]
+            vec!["\u{E102}\u{E003}", "\u{E100}\u{E000}", "\u{E100}\u{E001}", "\u{E100}\u{E002}", "\u{E100}\u{E003}", "cafe"]
         );
     }
 
@@ -859,7 +1124,7 @@ mod tests {
 
         assert_eq!(
             tokens,
-            vec!["\u{E100}\u{E000}\u{E004}#", "\u{E100}\u{E000}\u{E003}-", "\u{E100}\u{E000}\u{E005}=", "\u{E100}\u{E000}\u{E006}+"]
+            vec!["\u{E200}\u{E000}\u{E004}#", "\u{E200}\u{E000}\u{E003}-", "\u{E200}\u{E000}\u{E005}=", "\u{E200}\u{E000}\u{E006}+"]
         );
 
         let decoded = decoder.decode(tokens).unwrap();
@@ -886,7 +1151,7 @@ mod tests {
 
         assert_eq!(
             tokens,
-            vec!["\u{E100}\u{E000}\u{E004}", "#", "\u{E100}\u{E000}\u{E003}", "-", "\u{E100}\u{E000}\u{E005}", "=", "\u{E100}\u{E000}\u{E006}", "+"]
+            vec!["\u{E200}\u{E000}\u{E004}", "#", "\u{E200}\u{E000}\u{E003}", "-", "\u{E200}\u{E000}\u{E005}", "=", "\u{E200}\u{E000}\u{E006}", "+"]
         );
 
         let decoded = decoder.decode(tokens).unwrap();
@@ -919,7 +1184,7 @@ mod tests {
 
         assert_eq!(
             tokens,
-            vec!["\u{E100}\u{E000}\u{E004}", "▁"]
+            vec!["\u{E200}\u{E000}\u{E004}", "▁"]
         );
     }
 
@@ -949,7 +1214,7 @@ mod tests {
 
         assert_eq!(
             tokens,
-            vec!["\u{E100}\u{E000}\u{E004}▁"]
+            vec!["\u{E200}\u{E000}\u{E004}▁"]
         );
     }
 

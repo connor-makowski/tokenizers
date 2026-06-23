@@ -46,11 +46,16 @@ def is_pua(char):
     return 0xE000 <= ord(char) <= 0xF0FF
 
 def normalize_token(token):
+    # Remove any PUA characters first to handle decomposer-specific opcodes and parameters
+    token = "".join([c for c in token if not is_pua(c)])
     token = token.lower()
+    # Normalize unicode to separate base characters and diacritics
     nfd_form = unicodedata.normalize('NFD', token)
-    token = "".join([c for c in nfd_form if not unicodedata.category(c).startswith('M')])
-    token = re.sub(r'(.)\1{2,}', r'\1', token)
-    return token
+    # Retain only alphanumeric characters (removes spaces, punctuation, symbols, and marks)
+    cleaned = "".join([c for c in nfd_form if c.isalnum()])
+    # Collapse repetitions of 3+ down to 1
+    cleaned = re.sub(r'(.)\1{2,}', r'\1', cleaned)
+    return cleaned
 
 def analyze_vocab(vocab, is_decomposer=False):
     unique_concepts = set()
@@ -63,17 +68,11 @@ def analyze_vocab(vocab, is_decomposer=False):
         if token in special_tokens:
             continue
             
-        if is_decomposer:
-            if all(is_pua(c) for c in token):
-                pua_tokens_count += 1
-                continue
-            cleaned = "".join([c for c in token if not is_pua(c)])
-            if not cleaned:
-                continue
-            normalized = normalize_token(cleaned)
-        else:
-            normalized = normalize_token(token)
+        if is_decomposer and all(is_pua(c) for c in token):
+            pua_tokens_count += 1
+            continue
             
+        normalized = normalize_token(token)
         if normalized:
             unique_concepts.add(normalized)
             
@@ -81,25 +80,7 @@ def analyze_vocab(vocab, is_decomposer=False):
 
 def prepare_corpus(dataset_name, dataset_config=None, split_train="train", split_val="validation", text_column="text", label="Wikitext"):
     print(f"\nLoading {label} dataset (streaming)...")
-    if dataset_config == "all" and dataset_name == "code-search-net/code_search_net":
-        languages = ["python", "java", "go", "javascript", "php", "ruby"]
-        raw_datasets = [
-            load_dataset(dataset_name, lang, split=split_train, streaming=True)
-            for lang in languages
-        ]
-        def interleave_train():
-            iters = [iter(d) for d in raw_datasets]
-            while iters:
-                next_iters = []
-                for it in iters:
-                    try:
-                        yield next(it)
-                        next_iters.append(it)
-                    except StopIteration:
-                        pass
-                iters = next_iters
-        raw_dataset = interleave_train()
-    elif dataset_config:
+    if dataset_config:
         raw_dataset = load_dataset(dataset_name, dataset_config, split=split_train, streaming=True)
     else:
         raw_dataset = load_dataset(dataset_name, split=split_train, streaming=True)
@@ -118,25 +99,7 @@ def prepare_corpus(dataset_name, dataset_config=None, split_train="train", split
         test_dataset = validation_items
         train_iterable = train_items
     else:
-        if dataset_config == "all" and dataset_name == "code-search-net/code_search_net":
-            languages = ["python", "java", "go", "javascript", "php", "ruby"]
-            test_datasets_raw = [
-                load_dataset(dataset_name, lang, split=split_val, streaming=True)
-                for lang in languages
-            ]
-            def interleave_val():
-                iters = [iter(d) for d in test_datasets_raw]
-                while iters:
-                    next_iters = []
-                    for it in iters:
-                        try:
-                            yield next(it)
-                            next_iters.append(it)
-                        except StopIteration:
-                            pass
-                    iters = next_iters
-            test_dataset_raw = interleave_val()
-        elif dataset_config:
+        if dataset_config:
             test_dataset_raw = load_dataset(dataset_name, dataset_config, split=split_val, streaming=True)
         else:
             test_dataset_raw = load_dataset(dataset_name, split=split_val, streaming=True)
@@ -170,6 +133,23 @@ def evaluate_on_prepared_corpus(corpus_path, test_dataset, vocab_size, text_colu
         # Analyze Vocabularies
         baseline_concepts, baseline_total, _ = analyze_vocab(baseline_tokenizer.get_vocab())
         decomposer_concepts, decomposer_total, decomposer_pua_count = analyze_vocab(decomposer_tokenizer.get_vocab(), is_decomposer=True)
+
+        # # Print the first 5 unique concepts in Base but not Dec
+        # base_only_concepts = sorted(list(baseline_concepts - decomposer_concepts))
+        # base_concept_to_tokens = {}
+        # special_tokens = {"[UNK]", "[PAD]", "[CLS]", "[SEP]", "[MASK]"}
+        # for tok in baseline_tokenizer.get_vocab().keys():
+        #     if tok in special_tokens:
+        #         continue
+        #     norm = normalize_token(tok)
+        #     if norm:
+        #         base_concept_to_tokens.setdefault(norm, []).append(tok)
+        
+        # print(f"\n--- {label} (vocab={vocab_size}) - 5 concepts in Base but not Dec ---")
+        # for concept in base_only_concepts[:5]:
+        #     origs = base_concept_to_tokens.get(concept, [])
+        #     print(f"  Concept: {concept!r} | Base tokens: {origs}")
+        # print("-----------------------------------------------------------\n")
 
         baseline_efficiency = len(baseline_concepts) / baseline_total if baseline_total > 0 else 0
         decomposer_efficiency = len(decomposer_concepts) / decomposer_total if decomposer_total > 0 else 0
@@ -216,6 +196,34 @@ def evaluate_on_prepared_corpus(corpus_path, test_dataset, vocab_size, text_colu
             dec_decoded = decomposer_tokenizer.decode(dec_encoded.ids)
             
             if dec_decoded != base_decoded:
+                # # Find the first index where they differ
+                # mismatch_idx = 0
+                # for idx, (c1, c2) in enumerate(zip(base_decoded, dec_decoded)):
+                #     if c1 != c2:
+                #         mismatch_idx = idx
+                #         break
+                # else:
+                #     mismatch_idx = min(len(base_decoded), len(dec_decoded))
+                
+                # # Get the 3 characters on either side
+                # start_window = max(0, mismatch_idx - 3)
+                # end_window_base = min(len(base_decoded), mismatch_idx + 4)
+                # end_window_dec = min(len(dec_decoded), mismatch_idx + 4)
+                
+                # base_context = base_decoded[start_window:end_window_base]
+                # dec_context = dec_decoded[start_window:end_window_dec]
+                
+                # print("\n=======================================================", flush=True)
+                # print(f"DECOMPOSER ROUNDTRIP MISMATCH DETECTED!", flush=True)
+                # print(f"Dataset/Label: {label}", flush=True)
+                # print(f"Vocab Size:    {vocab_size}", flush=True)
+                # print(f"First mismatch index: {mismatch_idx}", flush=True)
+                # print(f"Base context around mismatch: {base_context!r}", flush=True)
+                # print(f"Dec context around mismatch:  {dec_context!r}", flush=True)
+                # print(f"Base tokens:   {base_encoded.tokens}", flush=True)
+                # print(f"Dec tokens:    {dec_encoded.tokens}", flush=True)
+                # print("=======================================================\n", flush=True)
+                # import sys; sys.stdout.flush(); sys.stderr.flush()
                 raise AssertionError(f"Decomposer roundtrip was lossy or mismatched on {label} (vocab={vocab_size}) test piece!")
             
             success_count += 1
@@ -251,23 +259,37 @@ def evaluate_on_prepared_corpus(corpus_path, test_dataset, vocab_size, text_colu
 def print_results_table(results):
     # Setup initial minimum widths based on header words and unit labels
     col_widths = [
-        7, # Dataset (min width of "Dataset")
-        6, # Target Vocab (min width of "Target" and "Vocab")
-        4, # Base Density (min width of "Base" / "(%)")
-        3, # Dec Density (min width of "Dec" / "(%)")
-        4, # Density Diff (min width of "Diff" / "(%)")
-        10, # Base Seq Inflation (min width of "(tok/char)")
-        10, # Dec Seq Inflation (min width of "(tok/char)")
-        6  # Seq Inflation Diff % (min width of "Diff" / "(%)")
+        7,  # Dataset (min width of "Dataset")
+        6,  # Target (min width of "Target" or "Vocab" / "Target" under Target Vocab span)
+        4,  # Base (Target Vocab)
+        3,  # Dec (Target Vocab)
+        4,  # Base (Distinct Vocab)
+        3,  # Dec (Distinct Vocab)
+        4,  # Diff (Distinct Vocab)
+        6,  # Growth (Distinct Vocab)
+        4,  # Base (Density)
+        3,  # Dec (Density)
+        4,  # Diff (Density)
+        10, # Base (Token Usage)
+        10, # Dec (Token Usage)
+        6   # Diff (Token Usage)
     ]
     
     rows = []
     for r in results:
         target_str = f"{r['target_vocab_size'] // 1000}k" if r['target_vocab_size'] >= 1000 else f"{r['target_vocab_size']}"
+        distinct_diff = r['decomposer_concepts'] - r['baseline_concepts']
+        growth = (distinct_diff / r['baseline_concepts']) * 100 if r['baseline_concepts'] > 0 else 0
         density_increase = r['concept_density_decomposer'] - r['concept_density_baseline']
         row = [
             r["label"],
             target_str,
+            str(r["actual_baseline_size"]),
+            str(r["actual_decomposer_size"]),
+            str(r["baseline_concepts"]),
+            str(r["decomposer_concepts"]),
+            f"{distinct_diff:+d}",
+            f"{growth:+.2f}",
             f"{r['concept_density_baseline']:.2f}",
             f"{r['concept_density_decomposer']:.2f}",
             f"{density_increase:+.2f}",
@@ -280,34 +302,82 @@ def print_results_table(results):
             col_widths[i] = max(col_widths[i], len(val))
             
     # Enforce minimum spanned header widths
-    density_span_width = col_widths[2] + col_widths[3] + col_widths[4] + 6
-    if density_span_width < 11:
-        diff = 11 - density_span_width
+    v_width = col_widths[1] + col_widths[2] + col_widths[3] + 6
+    if v_width < 14:
+        diff = 14 - v_width
+        col_widths[1] += diff // 3
         col_widths[2] += diff // 3
-        col_widths[3] += diff // 3
-        col_widths[4] += diff - 2 * (diff // 3)
+        col_widths[3] += diff - 2 * (diff // 3)
+        v_width = col_widths[1] + col_widths[2] + col_widths[3] + 6
 
-    seq_span_width = col_widths[5] + col_widths[6] + col_widths[7] + 6
-    if seq_span_width < 13:
-        diff = 13 - seq_span_width
-        col_widths[5] += diff // 3
-        col_widths[6] += diff // 3
-        col_widths[7] += diff - 2 * (diff // 3)
+    c_width = col_widths[4] + col_widths[5] + col_widths[6] + col_widths[7] + 9
+    if c_width < 16:
+        diff = 16 - c_width
+        col_widths[4] += diff // 4
+        col_widths[5] += diff // 4
+        col_widths[6] += diff // 4
+        col_widths[7] += diff - 3 * (diff // 4)
+        c_width = col_widths[4] + col_widths[5] + col_widths[6] + col_widths[7] + 9
+
+    d_width = col_widths[8] + col_widths[9] + col_widths[10] + 6
+    if d_width < 11:
+        diff = 11 - d_width
+        col_widths[8] += diff // 3
+        col_widths[9] += diff // 3
+        col_widths[10] += diff - 2 * (diff // 3)
+        d_width = col_widths[8] + col_widths[9] + col_widths[10] + 6
+
+    s_width = col_widths[11] + col_widths[12] + col_widths[13] + 6
+    if s_width < 13:
+        diff = 13 - s_width
+        col_widths[11] += diff // 3
+        col_widths[12] += diff // 3
+        col_widths[13] += diff - 2 * (diff // 3)
+        s_width = col_widths[11] + col_widths[12] + col_widths[13] + 6
 
     sep_full = "+" + "+".join(["-" * (w + 2) for w in col_widths]) + "+"
     
-    d_width = col_widths[2] + col_widths[3] + col_widths[4] + 6
-    s_width = col_widths[5] + col_widths[6] + col_widths[7] + 6
+    row1 = f"| {' ':<{col_widths[0]}} | {'Target Vocab':^{v_width}} | {'Distinct Vocab':^{c_width}} | {'Density':^{d_width}} | {'Token Usage':^{s_width}} |"
     
-    row1 = f"| {' ':<{col_widths[0]}} | {' ':<{col_widths[1]}} | {'Density':^{d_width}} | {'Token Usage':^{s_width}} |"
+    sep_v = "-" * (col_widths[1] + 2) + "+" + "-" * (col_widths[2] + 2) + "+" + "-" * (col_widths[3] + 2)
+    sep_c = "-" * (col_widths[4] + 2) + "+" + "-" * (col_widths[5] + 2) + "+" + "-" * (col_widths[6] + 2) + "+" + "-" * (col_widths[7] + 2)
+    sep_d = "-" * (col_widths[8] + 2) + "+" + "-" * (col_widths[9] + 2) + "+" + "-" * (col_widths[10] + 2)
+    sep_s = "-" * (col_widths[11] + 2) + "+" + "-" * (col_widths[12] + 2) + "+" + "-" * (col_widths[13] + 2)
+    row2 = f"| {'Dataset':<{col_widths[0]}} |{sep_v}|{sep_c}|{sep_d}|{sep_s}|"
     
-    sep_d = "-" * (col_widths[2] + 2) + "+" + "-" * (col_widths[3] + 2) + "+" + "-" * (col_widths[4] + 2)
-    sep_s = "-" * (col_widths[5] + 2) + "+" + "-" * (col_widths[6] + 2) + "+" + "-" * (col_widths[7] + 2)
-    row2 = f"| {'Dataset':<{col_widths[0]}} | {'Target':<{col_widths[1]}} |{sep_d}|{sep_s}|"
+    row3 = (
+        f"| {' ':<{col_widths[0]}} "
+        f"| {'Target':^{col_widths[1]}} "
+        f"| {'Base':^{col_widths[2]}} "
+        f"| {'Dec':^{col_widths[3]}} "
+        f"| {'Base':^{col_widths[4]}} "
+        f"| {'Dec':^{col_widths[5]}} "
+        f"| {'Diff':^{col_widths[6]}} "
+        f"| {'Growth':^{col_widths[7]}} "
+        f"| {'Base':^{col_widths[8]}} "
+        f"| {'Dec':^{col_widths[9]}} "
+        f"| {'Diff':^{col_widths[10]}} "
+        f"| {'Base':^{col_widths[11]}} "
+        f"| {'Dec':^{col_widths[12]}} "
+        f"| {'Diff':^{col_widths[13]}} |"
+    )
     
-    row3 = f"| {' ':<{col_widths[0]}} | {'Vocab':<{col_widths[1]}} | {'Base':^{col_widths[2]}} | {'Dec':^{col_widths[3]}} | {'Diff':^{col_widths[4]}} | {'Base':^{col_widths[5]}} | {'Dec':^{col_widths[6]}} | {'Diff':^{col_widths[7]}} |"
-    
-    row4 = f"| {' ':<{col_widths[0]}} | {' ':<{col_widths[1]}} | {'(%)':^{col_widths[2]}} | {'(%)':^{col_widths[3]}} | {'(%)':^{col_widths[4]}} | {'(tok/char)':^{col_widths[5]}} | {'(tok/char)':^{col_widths[6]}} | {'(%)':^{col_widths[7]}} |"
+    row4 = (
+        f"| {' ':<{col_widths[0]}} "
+        f"| {' ':<{col_widths[1]}} "
+        f"| {' ':<{col_widths[2]}} "
+        f"| {' ':<{col_widths[3]}} "
+        f"| {' ':<{col_widths[4]}} "
+        f"| {' ':<{col_widths[5]}} "
+        f"| {' ':<{col_widths[6]}} "
+        f"| {'(%)':^{col_widths[7]}} "
+        f"| {'(%)':^{col_widths[8]}} "
+        f"| {'(%)':^{col_widths[9]}} "
+        f"| {'(%)':^{col_widths[10]}} "
+        f"| {'(tok/char)':^{col_widths[11]}} "
+        f"| {'(tok/char)':^{col_widths[12]}} "
+        f"| {'(%)':^{col_widths[13]}} |"
+    )
     
     print("\n" + "=" * len(sep_full))
     print(" DECOMPOSER (Dec) VS BASELINE (Base) COMPARISON SUMMARY")
@@ -320,11 +390,25 @@ def print_results_table(results):
     print(sep_full)
     
     for row in rows:
-        row_str = f"| {row[0]:<{col_widths[0]}} | {row[1]:<{col_widths[1]}} | {row[2]:>{col_widths[2]}} | {row[3]:>{col_widths[3]}} | {row[4]:>{col_widths[4]}} | {row[5]:>{col_widths[5]}} | {row[6]:>{col_widths[6]}} | {row[7]:>{col_widths[7]}} |"
+        row_str = (
+            f"| {row[0]:<{col_widths[0]}} "
+            f"| {row[1]:>{col_widths[1]}} "
+            f"| {row[2]:>{col_widths[2]}} "
+            f"| {row[3]:>{col_widths[3]}} "
+            f"| {row[4]:>{col_widths[4]}} "
+            f"| {row[5]:>{col_widths[5]}} "
+            f"| {row[6]:>{col_widths[6]}} "
+            f"| {row[7]:>{col_widths[7]}} "
+            f"| {row[8]:>{col_widths[8]}} "
+            f"| {row[9]:>{col_widths[9]}} "
+            f"| {row[10]:>{col_widths[10]}} "
+            f"| {row[11]:>{col_widths[11]}} "
+            f"| {row[12]:>{col_widths[12]}} "
+            f"| {row[13]:>{col_widths[13]}} |"
+        )
         print(row_str)
         
     print(sep_full)
-
 
 def main():
     datasets_to_run = [
@@ -354,19 +438,19 @@ def main():
         },
         {
             "dataset_name": "code-search-net/code_search_net",
-            "dataset_config": "all",
-            "split_train": "train",
-            "split_val": "validation",
-            "text_column": "func_code_string",
-            "label": "CSN-All"
-        },
-        {
-            "dataset_name": "code-search-net/code_search_net",
             "dataset_config": "python",
             "split_train": "train",
             "split_val": "validation",
             "text_column": "func_code_string",
             "label": "CSN-Python"
+        },
+        {
+            "dataset_name": "code-search-net/code_search_net",
+            "dataset_config": "java",
+            "split_train": "train",
+            "split_val": "validation",
+            "text_column": "func_code_string",
+            "label": "CSN-Java"
         },
         {
             "dataset_name": "code-search-net/code_search_net",
@@ -376,14 +460,6 @@ def main():
             "text_column": "func_code_string",
             "label": "CSN-Go"
         },
-        {
-            "dataset_name": "code-search-net/code_search_net",
-            "dataset_config": "java",
-            "split_train": "train",
-            "split_val": "validation",
-            "text_column": "func_code_string",
-            "label": "CSN-Java"
-        }
     ]
 
     vocab_sizes = [4000, 32000, 128000]
@@ -419,6 +495,9 @@ def main():
 
     if results:
         print_results_table(results)
+        import json
+        with open("test_outputs.json", "w", encoding="utf-8") as f:
+            json.dump(results, f, indent=4)
 
 if __name__ == "__main__":
     main()

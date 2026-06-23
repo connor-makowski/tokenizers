@@ -111,7 +111,7 @@ impl DecoderState {
     }
 
     /// Applies collected modifiers to `base` in decode order:
-    /// CAPITALIZE → SERIALIZE → REPEAT.
+    /// CAPITALIZE → SERIALIZE → REPEAT / MULTIREPEAT.
     fn apply(&self, base: &str) -> String {
         if self.mods.is_empty() {
             return base.to_string();
@@ -132,21 +132,21 @@ impl DecoderState {
 
         // Step 2: SERIALIZE — NFC-compose the combining mark onto the target char
         for m in &self.mods {
-            if let Mod::Serialize(pos, kind) = m {
-                if let Some(s) = result.get_mut(*pos) {
-                    let combining = kind.combining_char();
+            if let Some(combining) = m.combining_char() {
+                let pos = m.pos();
+                if let Some(s) = result.get_mut(pos) {
                     *s = format!("{s}{combining}").nfc().map(|(c, _)| c).collect();
                 }
             }
         }
 
-        // Step 3: REPEAT — expand char at pos to count total copies (applied last
+        // Step 3: REPEAT / MULTIREPEAT — expand character runs (applied last
         // so positions refer to the pre-expansion base)
-        let mut repeats: Vec<(usize, usize)> = self.mods.iter().filter_map(|m| {
-            if let Mod::Repeat(pos, count) = m {
-                Some((*pos, *count))
-            } else {
-                None
+        let mut repeats: Vec<(usize, usize, usize)> = self.mods.iter().filter_map(|m| {
+            match m {
+                Mod::Repeat(pos, count) => Some((*pos, *pos + 1, *count)),
+                Mod::MultiRepeat(start, end, count) => Some((*start, *end, *count)),
+                _ => None,
             }
         }).collect();
 
@@ -155,11 +155,14 @@ impl DecoderState {
         // subsequent position offsets.
         repeats.sort_by(|a, b| b.0.cmp(&a.0));
 
-        for (pos, count) in repeats {
-            if pos < result.len() {
-                let repeated: Vec<String> =
-                    std::iter::repeat(result[pos].clone()).take(count).collect();
-                result.splice(pos..=pos, repeated);
+        for (start, end, count) in repeats {
+            if start < result.len() && end <= result.len() && start < end {
+                let subslice = result[start..end].to_vec();
+                let repeated: Vec<String> = std::iter::repeat(subslice)
+                    .take(count)
+                    .flatten()
+                    .collect();
+                result.splice(start..end, repeated);
             }
         }
 
@@ -254,7 +257,7 @@ impl Decoder for DecomposerDecoder {
                             break;
                         }
                     }
-                    if !tokens[i].is_empty() && tokens[i].chars().all(char::is_whitespace) {
+                    if !full_base.is_empty() && !tokens[i].is_empty() && tokens[i].chars().all(char::is_whitespace) {
                         break;
                     }
                     full_base.push_str(&tokens[i]);
@@ -285,10 +288,10 @@ mod tests {
     #[test]
     fn test_capitalize_single_token() {
         let dec = DecomposerDecoder::new(true, false, false, false);
-        assert_eq!(decode(&["\u{E101}\u{E004}\u{E101}\u{E005}\u{E101}\u{E006}testxyz"], &dec), "testXYZ");
-        assert_eq!(decode(&["\u{E101}\u{E000}hello"], &dec), "Hello");
+        assert_eq!(decode(&["\u{E100}\u{E004}\u{E100}\u{E005}\u{E100}\u{E006}testxyz"], &dec), "testXYZ");
+        assert_eq!(decode(&["\u{E100}\u{E000}hello"], &dec), "Hello");
         assert_eq!(decode(&["hello"], &dec), "hello");
-        assert_eq!(decode(&["\u{E101}\u{E000}\u{E101}\u{E001}\u{E101}\u{E002}abc"], &dec), "ABC");
+        assert_eq!(decode(&["\u{E100}\u{E000}\u{E100}\u{E001}\u{E100}\u{E002}abc"], &dec), "ABC");
     }
 
     #[test]
@@ -296,17 +299,17 @@ mod tests {
         let dec = DecomposerDecoder::new(true, false, false, false);
         // Grouped format
         assert_eq!(
-            decode(&["\u{E101}\u{E004}", "\u{E101}\u{E005}", "\u{E101}\u{E006}", "testxyz"], &dec),
+            decode(&["\u{E100}\u{E004}", "\u{E100}\u{E005}", "\u{E100}\u{E006}", "testxyz"], &dec),
             "testXYZ"
         );
         // Individually split format (backward compatibility)
         assert_eq!(
-            decode(&["\u{E101}", "\u{E004}", "\u{E101}", "\u{E005}", "\u{E101}", "\u{E006}", "testxyz"], &dec),
+            decode(&["\u{E100}", "\u{E004}", "\u{E100}", "\u{E005}", "\u{E100}", "\u{E006}", "testxyz"], &dec),
             "testXYZ"
         );
         // Mixed token boundaries
         assert_eq!(
-            decode(&["\u{E101}\u{E004}", "\u{E101}", "\u{E005}", "\u{E101}\u{E006}", "test", "xyz"], &dec),
+            decode(&["\u{E100}\u{E004}", "\u{E100}", "\u{E005}", "\u{E100}\u{E006}", "test", "xyz"], &dec),
             "testXYZ"
         );
     }
@@ -314,51 +317,58 @@ mod tests {
     #[test]
     fn test_repeat_single_token() {
         let dec = DecomposerDecoder::new(false, true, false, false);
-        assert_eq!(decode(&["\u{E100}\u{E000}\u{E006}#"], &dec), "######");
-        assert_eq!(decode(&["\u{E100}\u{E000}\u{E003}a"], &dec), "aaa");
+        assert_eq!(decode(&["\u{E200}\u{E000}\u{E006}#"], &dec), "######");
+        assert_eq!(decode(&["\u{E200}\u{E000}\u{E003}a"], &dec), "aaa");
     }
 
     #[test]
     fn test_multiple_repeats_single_token() {
         let dec = DecomposerDecoder::new(false, true, false, false);
-        assert_eq!(decode(&["\u{E100}\u{E001}\u{E003}\u{E100}\u{E003}\u{E004}abcde"], &dec), "abbbcdddde");
-        assert_eq!(decode(&["\u{E100}\u{E003}\u{E004}\u{E100}\u{E001}\u{E003}abcde"], &dec), "abbbcdddde");
+        assert_eq!(decode(&["\u{E200}\u{E001}\u{E003}\u{E200}\u{E003}\u{E004}abcde"], &dec), "abbbcdddde");
+        assert_eq!(decode(&["\u{E200}\u{E003}\u{E004}\u{E200}\u{E001}\u{E003}abcde"], &dec), "abbbcdddde");
     }
 
     #[test]
     fn test_repeat_split_tokens() {
         let dec = DecomposerDecoder::new(false, true, false, false);
         // Grouped format
-        assert_eq!(decode(&["\u{E100}\u{E000}\u{E006}", "#"], &dec), "######");
+        assert_eq!(decode(&["\u{E200}\u{E000}\u{E006}", "#"], &dec), "######");
         // Individually split format (backward compatibility)
-        assert_eq!(decode(&["\u{E100}", "\u{E000}", "\u{E006}", "#"], &dec), "######");
-        assert_eq!(decode(&["\u{E100}\u{E000}\u{E006}#", "hello"], &dec), "######hello");
-        assert_eq!(decode(&["\u{E100}", "\u{E000}", "\u{E006}", "#", "hello"], &dec), "######hello");
+        assert_eq!(decode(&["\u{E200}", "\u{E000}", "\u{E006}", "#"], &dec), "######");
+        assert_eq!(decode(&["\u{E200}\u{E000}\u{E006}#", "hello"], &dec), "######hello");
+        assert_eq!(decode(&["\u{E200}", "\u{E000}", "\u{E006}", "#", "hello"], &dec), "######hello");
     }
 
     #[test]
     fn test_serialize_single_token() {
         let dec = DecomposerDecoder::new(false, false, true, false);
-        assert_eq!(decode(&["\u{E102}\u{E003}\u{E001}cafe"], &dec), "café");
-        assert_eq!(decode(&["\u{E102}\u{E002}\u{E004}naive"], &dec), "naïve");
+        assert_eq!(decode(&["\u{E102}\u{E003}cafe"], &dec), "café");
+        assert_eq!(decode(&["\u{E105}\u{E002}naive"], &dec), "naïve");
     }
 
     #[test]
     fn test_serialize_split_tokens() {
         let dec = DecomposerDecoder::new(false, false, true, false);
         // Grouped format
-        assert_eq!(decode(&["\u{E102}\u{E003}\u{E001}", "cafe"], &dec), "café");
+        assert_eq!(decode(&["\u{E102}\u{E003}", "cafe"], &dec), "café");
         // Individually split format
-        assert_eq!(decode(&["\u{E102}", "\u{E003}", "\u{E001}", "cafe"], &dec), "café");
+        assert_eq!(decode(&["\u{E102}", "\u{E003}", "cafe"], &dec), "café");
     }
 
     #[test]
     fn test_combined_serialize_and_capitalize() {
         let dec = DecomposerDecoder::new(true, false, true, false);
         assert_eq!(
-            decode(&["\u{E102}\u{E003}\u{E001}\u{E101}\u{E000}\u{E101}\u{E001}\u{E101}\u{E002}\u{E101}\u{E003}cafe"], &dec),
+            decode(&["\u{E102}\u{E003}\u{E100}\u{E000}\u{E100}\u{E001}\u{E100}\u{E002}\u{E100}\u{E003}cafe"], &dec),
             "CAFÉ"
         );
+    }
+
+    #[test]
+    fn test_multirepeat_decoder() {
+        let dec = DecomposerDecoder::new(false, true, false, false);
+        assert_eq!(decode(&["\u{E201}\u{E000}\u{E003}\u{E003}abc"], &dec), "abcabcabc");
+        assert_eq!(decode(&["\u{E201}\u{E001}\u{E003}\u{E002}abcd"], &dec), "abcbcd");
     }
 
     #[test]

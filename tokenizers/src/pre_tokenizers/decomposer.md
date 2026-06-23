@@ -87,29 +87,31 @@ Prefix Stream: [operator] [parameter_1] [parameter_2] ... -> [base_token]
 
 ### Function Operators
 
-| Operator | Action Name | Parameter 1 | Parameter 2 | Description |
-| :--- | :--- | :--- | :--- | :--- |
-| `\u{E100}` | `REPEAT` | `pos` (0–255) | `count` (3–255) | Expands the character at `pos` to `count` total copies. |
-| `\u{E101}` | `CAPITALIZE` | `pos` (0–255) | *(None)* | Uppercases the character at the specified position. |
-| `\u{E102}` | `SERIALIZE` | `pos` (0–255) | `kind` (0–12) | Applies a combining diacritical mark of type `kind` to the character. |
+Opcodes in the `U+E100` to `U+E10F` space (leaving the last two reserved) consume exactly **one** numeric parameter (the character position `pos`):
 
-### SERIALIZE Diacritic Mapping (`kind`)
+| Opcode | Action Name | Parameter 1 | Description |
+| :--- | :--- | :--- | :--- |
+| `\u{E100}` | `CAPITALIZE` | `pos` (0–255) | Uppercases the character at the specified position. |
+| `\u{E101}` | `TILDE` | `pos` (0–255) | Applies combining tilde (`\u{0303}`) to the character at `pos`. |
+| `\u{E102}` | `ACUTE` | `pos` (0–255) | Applies combining acute (`\u{0301}`) to the character at `pos`. |
+| `\u{E103}` | `GRAVE` | `pos` (0–255) | Applies combining grave (`\u{0300}`) to the character at `pos`. |
+| `\u{E104}` | `CIRCUMFLEX` | `pos` (0–255) | Applies combining circumflex (`\u{0302}`) to the character at `pos`. |
+| `\u{E105}` | `DIAERESIS` | `pos` (0–255) | Applies combining diaeresis (`\u{0308}`) to the character at `pos`. |
+| `\u{E106}` | `MACRON` | `pos` (0–255) | Applies combining macron (`\u{0304}`) to the character at `pos`. |
+| `\u{E107}` | `DOT_ABOVE` | `pos` (0–255) | Applies combining dot above (`\u{0307}`) to the character at `pos`. |
+| `\u{E108}` | `RING_ABOVE` | `pos` (0–255) | Applies combining ring above (`\u{030A}`) to the character at `pos`. |
+| `\u{E109}` | `DOUBLE_ACUTE` | `pos` (0–255) | Applies combining double acute (`\u{030B}`) to the character at `pos`. |
+| `\u{E10A}` | `CARON` | `pos` (0–255) | Applies combining caron (`\u{030C}`) to the character at `pos`. |
+| `\u{E10B}` | `COMMA_BELOW` | `pos` (0–255) | Applies combining comma below (`\u{0326}`) to the character at `pos`. |
+| `\u{E10C}` | `CEDILLA` | `pos` (0–255) | Applies combining cedilla (`\u{0327}`) to the character at `pos`. |
+| `\u{E10D}` | `OGONEK` | `pos` (0–255) | Applies combining ogonek (`\u{0328}`) to the character at `pos`. |
 
-| `kind` Value | Mark Name | Unicode Combining Char | Example Transformation |
-| :---: | :--- | :---: | :---: |
-| `0` | Tilde | `\u{0303}` | `n` $\rightarrow$ `ñ` |
-| `1` | Acute | `\u{0301}` | `e` $\rightarrow$ `é` |
-| `2` | Grave | `\u{0300}` | `e` $\rightarrow$ `è` |
-| `3` | Circumflex | `\u{0302}` | `e` $\rightarrow$ `ê` |
-| `4` | Diaeresis | `\u{0308}` | `u` $\rightarrow$ `ü` |
-| `5` | Macron | `\u{0304}` | `a` $\rightarrow$ `ā` |
-| `6` | Dot Above | `\u{0307}` | `z` $\rightarrow$ `ż` |
-| `7` | Ring Above | `\u{030A}` | `a` $\rightarrow$ `å` |
-| `8` | Double Acute | `\u{030B}` | `o` $\rightarrow$ `ő` |
-| `9` | Caron | `\u{030C}` | `s` $\rightarrow$ `š` |
-| `10` | Comma Below | `\u{0326}` | `s` $\rightarrow$ `ș` |
-| `11` | Cedilla | `\u{0327}` | `c` $\rightarrow$ `ç` |
-| `12` | Ogonek | `\u{0328}` | `a` $\rightarrow$ `ą` |
+Opcodes starting at `U+E200` handle repetition and consume multiple numeric parameters:
+
+| Opcode | Action Name | Parameter 1 | Parameter 2 | Parameter 3 | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `\u{E200}` | `REPEAT` | `pos` (0–255) | `count` (3–255) | *(None)* | Expands the character at `pos` to `count` total copies. |
+| `\u{E201}` | `MULTIREPEAT` | `start` (0–255) | `end` (0–255) | `count` (2–255) | Expands the character subsequence from `start` to `end` to `count` total copies. |
 
 ### Design Constraints & Trade-offs
 1. **Length Limit (`pos <= 255`)**: Transformations are supported on the first 256 characters of a token (indices 0 to 255). If a character requiring capitalization or a diacritic is located at index 256 or later, it will be omitted during encoding.
@@ -126,20 +128,20 @@ To guarantee deterministic encoding and decoding, instructions must be processed
 ### Encoding Sequence (Pre-tokenizer)
 1. **NFD Normalization**: The input piece is decomposed into Canonical Decomposition (NFD) to separate base characters from combining diacritics.
 2. **Analyze & Extract**:
-   * **`SERIALIZE`**: Identify combining marks and their target base character positions.
+   * **Serialization**: Identify combining marks and generate corresponding serialization operators.
    * **`CAPITALIZE`**: Identify uppercase character positions in the base string.
 3. **Strip & Normalize**: Strip the combining diacritical marks from the string and convert uppercase characters to lowercase.
-4. **Prepend PUA Prefix**: Build the PUA modifier prefix list (ordering: `SERIALIZE` instructions first, followed by `CAPITALIZE` instructions) and prepend it to the normalized base.
+4. **Prepend PUA Prefix**: Build the PUA modifier prefix list (ordering: serialization instructions first, followed by `CAPITALIZE` instructions) and prepend it to the normalized base.
 
 ### Decoding Sequence (Decoder)
 During decoding, modifiers are applied to the base token in reverse order to reconstruct the original text:
 
-$$\text{Base Token} \xrightarrow{\text{CAPITALIZE}} \text{Cased Base} \xrightarrow{\text{SERIALIZE}} \text{Accented Base} \xrightarrow{\text{REPEAT}} \text{Expanded Text}$$
+$$\text{Base Token} \xrightarrow{\text{CAPITALIZE}} \text{Cased Base} \xrightarrow{\text{SERIALIZATION}} \text{Accented Base} \xrightarrow{\text{REPEAT / MULTIREPEAT}} \text{Expanded Text}$$
 
 1. **Step 1: CAPITALIZE**: Uppercase characters at the indices specified by the `CAPITALIZE` instructions.
-2. **Step 2: SERIALIZE**: Insert combining diacritical marks next to characters at the indices specified by the `SERIALIZE` instructions, then run NFC normalization to compose them back into single codepoints (e.g., `e` + `\u{0301}` $\rightarrow$ `é`).
-3. **Step 3: REPEAT**: Replicate the character at the specified position up to the requested count.
-   * *Important*: `REPEAT` must be executed last. This ensures that the position indices (`pos`) in the `CAPITALIZE` and `SERIALIZE` instructions refer to the compact, pre-expanded index space.
+2. **Step 2: SERIALIZATION**: Insert combining diacritical marks next to characters at the indices specified by the serialization instructions, then run NFC normalization to compose them back into single codepoints (e.g., `e` + `\u{0301}` $\rightarrow$ `é`).
+3. **Step 3: REPEAT / MULTIREPEAT**: Replicate the character/subsequence at the specified range/position up to the requested count.
+   * *Important*: `REPEAT` and `MULTIREPEAT` must be executed last. This ensures that the position indices in the other instructions refer to the compact, pre-expanded index space.
 
 ---
 
@@ -148,9 +150,9 @@ $$\text{Base Token} \xrightarrow{\text{CAPITALIZE}} \text{Cased Base} \xrightarr
 To ensure the Decomposer functions correctly and does not lose information due to length limitations, the tokenization pipeline must follow strict integration requirements:
 
 ### 1. Mandatory Pre-Splitting (Length Constraint Caveat)
-Because the PUA instruction layout restricts operations to the first 16 characters (`pos <= 15`), **the Decomposer should never be run on raw, unsplit text**.
-* **The Problem**: If a full sentence is passed without prior splitting, any capitalizations, diacritics, or character repeats occurring at character index 16 or later will be silently ignored during encoding (and thus lost during decoding).
-* **The Solution**: The pipeline must first apply pre-tokenizers that split text by word boundaries, spaces, and punctuation. This ensures that individual text pieces are short (almost always under 16 characters), allowing the Decomposer to safely cover all character offsets.
+Because the PUA instruction layout restricts operations to the first 256 characters (`pos <= 255`), **the Decomposer should never be run on raw, unsplit text**.
+* **The Problem**: If a full paragraph or very long sentence is passed without prior splitting, any capitalizations, diacritics, or character repeats occurring at character index 256 or later will be silently ignored during encoding (and thus lost during decoding).
+* **The Solution**: The pipeline must first apply pre-tokenizers that split text by word boundaries, spaces, and punctuation. This ensures that individual text pieces are short (almost always well under 256 characters), allowing the Decomposer to safely cover all character offsets.
 
 ### 2. Standalone Whitespace Collapsing
 For programming languages like Python, code structure is determined by indentation depth. Standard tokenizers struggle with whitespace, causing vocabulary fragmentation or sequence inflation:
@@ -185,34 +187,17 @@ By default, the Decomposer splits prepended PUA operator prefixes into their own
 
 ---
 
-## 6. Scaling the Architecture: Multi-Character & High-Capacity Operands
+## 6. Encoding Architecture & Scaling Strategy
 
-The current implementation uses a single 16-bit BMP PUA character per operator, which imposes structural limits (word length $\le 16$, repeat count $\le 15$, and at most 16 unique function types). To scale beyond these limits, we can theoretically expand the instruction encoding using several architectural strategies:
+The Decomposer uses a multi-character sequential state machine to encode instructions. Instead of forcing a single codepoint to contain both the operation and all its parameters (which would restrict character positions and repeat counts to small ranges), it splits the instruction into a prefix stream consisting of an operator opcode followed by numeric parameter codepoints.
 
-### Option A: Multi-Character State Machine (Sequential Encoding)
-Instead of forcing a single codepoint to contain the operation and all parameters, we can split the instruction into a sequential multi-character prefix stream:
+### Multi-Character State Machine (Current Implementation)
 
 ```text
-Prefix Stream: [fn_opcode] [pos_parameter] [arg_parameter] -> [base_token]
+Prefix Stream: [operator_opcode] [parameter_1] [parameter_2] ... -> [base_token]
 ```
 
-1. **Opcode Codepoint**: A dedicated PUA character that specifies the function type (e.g., `SERIALIZE`, `CAPITALIZE`, `REPEAT`). Because this codepoint does not need to store positions or arguments, we have the full 16-bit space available to support thousands of distinct operations (e.g., custom casing rules, advanced regex folding, or transliterations).
-2. **Parameter Codepoints**: Subsequent characters represent the parameters. Since they are separated from the opcode, we can use base-128 (VLQ/LEB128) encoding or direct UTF-8 style byte representations mapped into PUA codepoints. This permits:
-   * **Arbitrary word lengths** (e.g., modifying characters at position 100+).
-   * **Arbitrary argument values** (e.g., repeating a character 1,000 times for large data blocks or visual separator lines).
-
-### Option B: Supplementary PUA Planes (Wide Codepoints)
-Unicode defines two supplementary Private Use Area planes outside the Basic Multilingual Plane (BMP):
-* **Plane 15 (Supplementary Private Use Area-A)**: `U+F0000` to `U+FFFFD` (65,534 codepoints).
-* **Plane 16 (Supplementary Private Use Area-B)**: `U+100000` to `U+10FFFD` (65,534 codepoints).
-
-By utilizing a single 21-bit supplementary character instead of a 16-bit BMP character, we gain a massive addressable space per codepoint. For example, using Plane 15:
-
-$$\text{Codepoint} = \text{0xF0000} + (\text{fn} \times 4096) + (\text{pos} \times 256) + \text{arg}$$
-
-This wide layout allows:
-* **8-bit `fn` (256 operations)**.
-* **8-bit `pos` (up to 256 character length)**.
-* **8-bit `arg` (up to 256 diacritics or repeat counts)**.
-
-This keeps the single-character-per-modifier optimization while raising the architectural limits to values that exceed practically all real-world tokenization requirements.
+1. **Operator Codepoints (`U+E100` to `U+EFFF`)**: Dedicated PUA characters specifying the transformation type (e.g., `REPEAT`, `CAPITALIZE`, `SERIALIZE`). Because opcodes do not embed their arguments, the entire 16-bit plane is available to support thousands of distinct operations (e.g., custom casing, morphological rules, or transliterations).
+2. **Numeric Parameter Codepoints (`U+E000` to `U+E0FF`)**: Code points encoding integer values from 0 to 255 (calculated as `codepoint - 0xE000`). Since they are decoupled from the operator, this layout easily supports:
+   * **Larger token lengths**: Position offsets up to index 255.
+   * **Larger repetition counts**: Repeat counts up to 255.
