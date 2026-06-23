@@ -1,27 +1,103 @@
 use serde::{Deserialize, Serialize};
 use unicode_normalization_alignments::UnicodeNormalization;
 
-use crate::pre_tokenizers::decomposer::Mod;
+use crate::pre_tokenizers::decomposer::{is_pua, Mod};
 use crate::tokenizer::{Decoder, Result};
 
-/// Strips leading PUA modifier codepoints from a token string.
+/// Parses all PUA characters from the token stream starting at `start_idx`.
 ///
-/// Returns `(mods, remainder)` where `remainder` is the first non-PUA suffix.
-fn parse_mod_prefix(token: &str) -> (Vec<Mod>, &str) {
-    let mut mods = Vec::new();
-    let mut byte_len = 0;
+/// Returns `Some((mods, consumed_tokens, base_start_byte))` if validation succeeds.
+/// Returns `None` if validation fails (e.g. operators missing parameters).
+fn parse_mods_from_stream(
+    tokens: &[String],
+    start_idx: usize,
+) -> Option<(Vec<Mod>, usize, usize)> {
+    let mut pua_chars = Vec::new();
+    let mut curr_idx = start_idx;
+    let mut base_start_byte = 0;
+    let mut partially_consumed = false;
 
-    for c in token.chars() {
-        match Mod::from_pua_char(c) {
-            Some(m) => {
-                mods.push(m);
-                byte_len += c.len_utf8();
+    while curr_idx < tokens.len() {
+        let token = &tokens[curr_idx];
+        let mut token_all_pua = true;
+        let mut byte_offset = 0;
+
+        for c in token.chars() {
+            if is_pua(c) {
+                pua_chars.push(c);
+                byte_offset += c.len_utf8();
+            } else {
+                token_all_pua = false;
+                base_start_byte = byte_offset;
+                break;
             }
-            None => break,
+        }
+
+        if token_all_pua {
+            curr_idx += 1;
+        } else {
+            if byte_offset > 0 {
+                partially_consumed = true;
+            }
+            break;
         }
     }
 
-    (mods, &token[byte_len..])
+    let (mods, consumed_chars) = Mod::parse_mods(&pua_chars)?;
+
+    if consumed_chars != pua_chars.len() {
+        return None;
+    }
+
+    let consumed_tokens = if partially_consumed {
+        curr_idx - start_idx + 1
+    } else {
+        curr_idx - start_idx
+    };
+
+    Some((mods, consumed_tokens, base_start_byte))
+}
+
+fn merge_token_repeats(tokens: &mut Vec<String>, repeat: bool, split_operators: bool) {
+    if !repeat || tokens.is_empty() {
+        return;
+    }
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = &tokens[i];
+        let chars: Vec<char> = token.chars().collect();
+        if chars.len() == 1 {
+            let c = chars[0];
+            if is_pua(c) {
+                i += 1;
+                continue;
+            }
+            let mut count = 1;
+            while i + count < tokens.len() && tokens[i + count] == *token {
+                count += 1;
+            }
+            if count >= 3 {
+                if let Some(pua_str) = Mod::Repeat(0, count).to_pua_string() {
+                    if split_operators {
+                        tokens[i] = pua_str;
+                        for j in 2..count {
+                            tokens[i + j] = String::new();
+                        }
+                    } else {
+                        tokens[i] = format!("{}{}", pua_str, token);
+                        for j in 1..count {
+                            tokens[i + j] = String::new();
+                        }
+                    }
+                }
+                i += count;
+            } else {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -136,45 +212,60 @@ impl DecomposerDecoder {
 }
 
 impl Decoder for DecomposerDecoder {
-    fn decode_chain(&self, tokens: Vec<String>) -> Result<Vec<String>> {
+    fn decode_chain(&self, mut tokens: Vec<String>) -> Result<Vec<String>> {
+        merge_token_repeats(&mut tokens, self.repeat, self.split_operators);
         let mut result = vec![String::new(); tokens.len()];
         let mut i = 0;
 
         while i < tokens.len() {
-            let (mods, base) = parse_mod_prefix(&tokens[i]);
-
-            if mods.is_empty() {
-                result[i] = base.to_string();
-                i += 1;
-                continue;
-            }
-
-            let mut state = DecoderState::default();
-            for m in mods {
-                state.add(m);
-            }
-            let mut full_base = base.to_string();
-            let start = i;
-            i += 1;
-
-            // Accumulate following tokens into the base until:
-            //   - next token begins its own modifier group, or
-            //   - next token is whitespace-only (word boundary), or
-            //   - end of token list.
-            while i < tokens.len() {
-                let (next_mods, next_base) = parse_mod_prefix(&tokens[i]);
-                if !next_mods.is_empty() {
-                    break;
+            if let Some((mods, consumed_tokens, base_start_byte)) = parse_mods_from_stream(&tokens, i) {
+                if mods.is_empty() {
+                    result[i] = tokens[i].to_string();
+                    i += 1;
+                    continue;
                 }
-                if !next_base.is_empty() && next_base.chars().all(char::is_whitespace) {
-                    break;
-                }
-                full_base.push_str(next_base);
-                i += 1;
-            }
 
-            result[start] = state.apply(&full_base);
-            // Slots from start+1 to i-1 stay as empty strings; they were absorbed.
+                let mut state = DecoderState::default();
+                for m in mods {
+                    state.add(m);
+                }
+
+                let start = i;
+                let mut full_base = String::new();
+                let base_token_idx;
+
+                if consumed_tokens > 0 && base_start_byte > 0 {
+                    let last_consumed_token = &tokens[start + consumed_tokens - 1];
+                    full_base.push_str(&last_consumed_token[base_start_byte..]);
+                    base_token_idx = start + consumed_tokens;
+                } else {
+                    base_token_idx = start + consumed_tokens;
+                }
+
+                i = base_token_idx;
+
+                // Accumulate following tokens into the base until:
+                //   - next token begins its own modifier group, or
+                //   - next token is whitespace-only (word boundary), or
+                //   - end of token list.
+                while i < tokens.len() {
+                    if let Some(first_char) = tokens[i].chars().next() {
+                        if is_pua(first_char) {
+                            break;
+                        }
+                    }
+                    if !tokens[i].is_empty() && tokens[i].chars().all(char::is_whitespace) {
+                        break;
+                    }
+                    full_base.push_str(&tokens[i]);
+                    i += 1;
+                }
+
+                result[start] = state.apply(&full_base);
+                // Slots from start+1 to i-1 stay as empty strings; they were absorbed.
+            } else {
+                return Err("Invalid modifier encoding or missing parameters".into());
+            }
         }
 
         Ok(result)
@@ -194,22 +285,28 @@ mod tests {
     #[test]
     fn test_capitalize_single_token() {
         let dec = DecomposerDecoder::new(true, false, false, false);
-        // CAPITALIZE(pos) = 0xE100 + pos×16
-        assert_eq!(decode(&["\u{E140}\u{E150}\u{E160}testxyz"], &dec), "testXYZ");
-        assert_eq!(decode(&["\u{E100}hello"], &dec), "Hello");
+        assert_eq!(decode(&["\u{E101}\u{E004}\u{E101}\u{E005}\u{E101}\u{E006}testxyz"], &dec), "testXYZ");
+        assert_eq!(decode(&["\u{E101}\u{E000}hello"], &dec), "Hello");
         assert_eq!(decode(&["hello"], &dec), "hello");
-        assert_eq!(decode(&["\u{E100}\u{E110}\u{E120}abc"], &dec), "ABC");
+        assert_eq!(decode(&["\u{E101}\u{E000}\u{E101}\u{E001}\u{E101}\u{E002}abc"], &dec), "ABC");
     }
 
     #[test]
     fn test_capitalize_split_tokens() {
         let dec = DecomposerDecoder::new(true, false, false, false);
+        // Grouped format
         assert_eq!(
-            decode(&["\u{E140}\u{E150}\u{E160}", "testxyz"], &dec),
+            decode(&["\u{E101}\u{E004}", "\u{E101}\u{E005}", "\u{E101}\u{E006}", "testxyz"], &dec),
             "testXYZ"
         );
+        // Individually split format (backward compatibility)
         assert_eq!(
-            decode(&["\u{E140}\u{E150}\u{E160}", "test", "xyz"], &dec),
+            decode(&["\u{E101}", "\u{E004}", "\u{E101}", "\u{E005}", "\u{E101}", "\u{E006}", "testxyz"], &dec),
+            "testXYZ"
+        );
+        // Mixed token boundaries
+        assert_eq!(
+            decode(&["\u{E101}\u{E004}", "\u{E101}", "\u{E005}", "\u{E101}\u{E006}", "test", "xyz"], &dec),
             "testXYZ"
         );
     }
@@ -217,51 +314,49 @@ mod tests {
     #[test]
     fn test_repeat_single_token() {
         let dec = DecomposerDecoder::new(false, true, false, false);
-        // REPEAT(pos=0, count) = 0xE200 + count
-        assert_eq!(decode(&["\u{E206}#"], &dec), "######");
-        assert_eq!(decode(&["\u{E203}a"], &dec), "aaa");
+        assert_eq!(decode(&["\u{E100}\u{E000}\u{E006}#"], &dec), "######");
+        assert_eq!(decode(&["\u{E100}\u{E000}\u{E003}a"], &dec), "aaa");
     }
+
     #[test]
     fn test_multiple_repeats_single_token() {
         let dec = DecomposerDecoder::new(false, true, false, false);
-        // REPEAT(pos=1, count=3) = 0xE213
-        // REPEAT(pos=3, count=4) = 0xE234
-        // base = "abcde" -> expand 'b' (pos 1) 3 times, 'd' (pos 3) 4 times
-        // Pre-expanded: 'a', 'b', 'c', 'd', 'e'
-        // Expected: "abbbcdddde"
-        assert_eq!(decode(&["\u{E213}\u{E234}abcde"], &dec), "abbbcdddde");
-        assert_eq!(decode(&["\u{E234}\u{E213}abcde"], &dec), "abbbcdddde");
+        assert_eq!(decode(&["\u{E100}\u{E001}\u{E003}\u{E100}\u{E003}\u{E004}abcde"], &dec), "abbbcdddde");
+        assert_eq!(decode(&["\u{E100}\u{E003}\u{E004}\u{E100}\u{E001}\u{E003}abcde"], &dec), "abbbcdddde");
     }
 
     #[test]
     fn test_repeat_split_tokens() {
         let dec = DecomposerDecoder::new(false, true, false, false);
-        assert_eq!(decode(&["\u{E206}", "#"], &dec), "######");
-        assert_eq!(decode(&["\u{E206}#", "hello"], &dec), "######hello");
-        assert_eq!(decode(&["\u{E206}", "#", "hello"], &dec), "######hello");
+        // Grouped format
+        assert_eq!(decode(&["\u{E100}\u{E000}\u{E006}", "#"], &dec), "######");
+        // Individually split format (backward compatibility)
+        assert_eq!(decode(&["\u{E100}", "\u{E000}", "\u{E006}", "#"], &dec), "######");
+        assert_eq!(decode(&["\u{E100}\u{E000}\u{E006}#", "hello"], &dec), "######hello");
+        assert_eq!(decode(&["\u{E100}", "\u{E000}", "\u{E006}", "#", "hello"], &dec), "######hello");
     }
 
     #[test]
     fn test_serialize_single_token() {
         let dec = DecomposerDecoder::new(false, false, true, false);
-        // SERIALIZE(pos=3, Acute=1) = 0xE031
-        assert_eq!(decode(&["\u{E031}cafe"], &dec), "café");
-        // SERIALIZE(pos=2, Diaeresis=4) = 0xE024
-        assert_eq!(decode(&["\u{E024}naive"], &dec), "naïve");
+        assert_eq!(decode(&["\u{E102}\u{E003}\u{E001}cafe"], &dec), "café");
+        assert_eq!(decode(&["\u{E102}\u{E002}\u{E004}naive"], &dec), "naïve");
     }
 
     #[test]
     fn test_serialize_split_tokens() {
         let dec = DecomposerDecoder::new(false, false, true, false);
-        assert_eq!(decode(&["\u{E031}", "cafe"], &dec), "café");
+        // Grouped format
+        assert_eq!(decode(&["\u{E102}\u{E003}\u{E001}", "cafe"], &dec), "café");
+        // Individually split format
+        assert_eq!(decode(&["\u{E102}", "\u{E003}", "\u{E001}", "cafe"], &dec), "café");
     }
 
     #[test]
     fn test_combined_serialize_and_capitalize() {
         let dec = DecomposerDecoder::new(true, false, true, false);
-        // SERIALIZE(3,Acute)=E031, CAPITALIZE(0..3)=E100/E110/E120/E130, base="cafe"
         assert_eq!(
-            decode(&["\u{E031}\u{E100}\u{E110}\u{E120}\u{E130}cafe"], &dec),
+            decode(&["\u{E102}\u{E003}\u{E001}\u{E101}\u{E000}\u{E101}\u{E001}\u{E101}\u{E002}\u{E101}\u{E003}cafe"], &dec),
             "CAFÉ"
         );
     }
@@ -270,6 +365,15 @@ mod tests {
     fn test_plain_tokens_unchanged() {
         let dec = DecomposerDecoder::new(true, true, true, false);
         assert_eq!(decode(&["hello", " ", "world"], &dec), "hello world");
+    }
+
+    #[test]
+    fn test_repeat_split_tokens_merge() {
+        let dec = DecomposerDecoder::new(false, true, false, true); // split_operators = true
+        assert_eq!(decode(&["▁", "▁", "▁", "▁"], &dec), "▁▁▁▁");
+
+        let dec_no_split = DecomposerDecoder::new(false, true, false, false); // split_operators = false
+        assert_eq!(decode(&["▁", "▁", "▁", "▁"], &dec_no_split), "▁▁▁▁");
     }
 
     #[test]
