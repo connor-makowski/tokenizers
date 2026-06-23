@@ -1,0 +1,17 @@
+{
+  "dataset": "tinystories",
+  "tokenizer_type": "decomposer",
+  "vocab_size": 12433,
+  "model_parameters": 25412096,
+  "total_train_time_sec": 296.4826502799988,
+  "avg_step_time_ms": 12.57334589958191,
+  "tokens_per_sec": 27522.689750289537,
+  "chars_per_sec": 60821.302141411914,
+  "peak_vram_gb": 4.975043296813965,
+  "final_val_loss": 1.789017218645378,
+  "final_ppl_token": 5.983569145202637,
+  "final_ppl_char": 2.2469217777252197,
+  "char_to_token_ratio": 2.2098603985743615,
+  "train_tokens_count": 20189407,
+  "train_chars_count": 44615771
+}

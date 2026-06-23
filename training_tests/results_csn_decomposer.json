@@ -1,0 +1,17 @@
+{
+  "dataset": "csn-python",
+  "tokenizer_type": "decomposer",
+  "vocab_size": 16000,
+  "model_parameters": 27238400,
+  "total_train_time_sec": 333.0678057670593,
+  "avg_step_time_ms": 13.085288763046265,
+  "tokens_per_sec": 24499.515890487877,
+  "chars_per_sec": 70944.30401468827,
+  "peak_vram_gb": 5.4317307472229,
+  "final_val_loss": 3.9467114315179117,
+  "final_ppl_token": 51.76485824584961,
+  "final_ppl_char": 3.9076480865478516,
+  "char_to_token_ratio": 2.8957430967944786,
+  "train_tokens_count": 17282587,
+  "train_chars_count": 50045932
+}
