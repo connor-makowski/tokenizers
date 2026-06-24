@@ -360,19 +360,32 @@ impl Mod {
     }
 }
 
-fn find_multichar_repeats(text: &str) -> Option<(usize, usize, usize)> {
-    let chars: Vec<char> = text.chars().collect();
+fn find_multichar_repeats_window(chars: &[char], start_pos: usize, window_size: usize) -> Option<(usize, usize, usize)> {
     let len = chars.len();
-    if len < 4 {
+    if start_pos >= len {
         return None;
     }
     
-    for pat_len in (2..=len/2).rev() {
-        for start in 0..=(len - 2 * pat_len) {
-            let pattern = &chars[start..start + pat_len];
+    let max_start = std::cmp::min(len, start_pos + window_size);
+    for start_idx in start_pos..max_start {
+        let max_pat_len = window_size / 2;
+        for pat_len in 2..=max_pat_len {
+            if start_idx + 2 * pat_len > len {
+                continue;
+            }
+            let pattern = &chars[start_idx..start_idx + pat_len];
+            if pattern.contains(&'\0') {
+                continue;
+            }
+            
+            // Check if pattern is just a single character repeated (e.g. "aaa")
+            if pattern.iter().all(|&c| c == pattern[0]) {
+                continue;
+            }
+            
             let mut count = 1;
-            while start + (count + 1) * pat_len <= len {
-                let next_chunk = &chars[start + count * pat_len .. start + (count + 1) * pat_len];
+            while start_idx + (count + 1) * pat_len <= len {
+                let next_chunk = &chars[start_idx + count * pat_len .. start_idx + (count + 1) * pat_len];
                 if next_chunk == pattern {
                     count += 1;
                 } else {
@@ -380,19 +393,7 @@ fn find_multichar_repeats(text: &str) -> Option<(usize, usize, usize)> {
                 }
             }
             if count >= 2 {
-                if pattern.iter().all(|&c| c == pattern[0]) {
-                    continue;
-                }
-                // Convert character indices to byte indices
-                let mut byte_indices = Vec::new();
-                for (b_idx, _) in text.char_indices() {
-                    byte_indices.push(b_idx);
-                }
-                byte_indices.push(text.len());
-                
-                let start_byte = byte_indices[start];
-                let end_byte = byte_indices[start + pat_len];
-                return Some((start_byte, end_byte, count));
+                return Some((start_idx, start_idx + pat_len, count));
             }
         }
     }
@@ -538,6 +539,57 @@ fn find_split_repeats(pretokenized: &PreTokenizedString) -> Vec<(usize, usize, c
     repeats
 }
 
+fn decompose_single_char_repeats(
+    ns: NormalizedString,
+    capitalize: bool,
+    serialize: bool,
+    split_processed: &impl Fn(NormalizedString) -> Result<Vec<NormalizedString>>,
+) -> Result<Vec<NormalizedString>> {
+    let text = ns.get().to_owned();
+    let boundaries = find_repeat_boundaries(&text);
+    if boundaries.is_empty() {
+        return Ok(vec![]);
+    }
+
+    if boundaries.len() == 1 && !boundaries[0].2 {
+        let processed = process_piece(ns, capitalize, serialize)?;
+        return split_processed(processed);
+    }
+
+    let mut pieces: Vec<(NormalizedString, bool)> = Vec::with_capacity(boundaries.len());
+    for &(start, end, is_repeat) in &boundaries {
+        let piece = ns
+            .slice(Range::Normalized(start..end))
+            .ok_or("Failed to slice normalized string")?;
+        pieces.push((piece, is_repeat));
+    }
+
+    let mut results: Vec<NormalizedString> = Vec::with_capacity(pieces.len());
+    for (mut piece, is_repeat) in pieces {
+        if is_repeat {
+            let piece_text = piece.get().to_owned();
+            let mut repeat_char = piece_text.chars().next().unwrap();
+            let count = piece_text.chars().count();
+            let mut is_upper = false;
+            if capitalize && repeat_char.is_uppercase() {
+                is_upper = true;
+                repeat_char = repeat_char.to_lowercase().next().unwrap();
+            }
+            apply_repeat_transform(&mut piece, repeat_char, count);
+            if is_upper {
+                if let Some(cap_pua) = Mod::Capitalize(0).to_pua_string() {
+                    piece.prepend(&cap_pua);
+                }
+            }
+            results.extend(split_processed(piece)?);
+        } else {
+            let processed = process_piece(piece, capitalize, serialize)?;
+            results.extend(split_processed(processed)?);
+        }
+    }
+    Ok(results)
+}
+
 /// Analyzes a text piece for uppercase and diacritical modifiers, then
 /// prepends the PUA instruction prefix in-place.
 ///
@@ -631,6 +683,7 @@ pub struct Decomposer {
     pub repeat: bool,
     pub serialize: bool,
     pub split_operators: bool,
+    pub window_size: usize,
 }
 
 impl Default for Decomposer {
@@ -640,6 +693,7 @@ impl Default for Decomposer {
             repeat: true,
             serialize: true,
             split_operators: true,
+            window_size: 16,
         }
     }
 }
@@ -651,6 +705,7 @@ impl Decomposer {
             repeat,
             serialize,
             split_operators,
+            window_size: 16,
         }
     }
 }
@@ -714,8 +769,63 @@ impl PreTokenizer for Decomposer {
             Vec::new()
         };
 
+        let splits = pretokenized.get_splits(OffsetReferential::Original, OffsetType::Byte);
+        if splits.is_empty() {
+            return Ok(());
+        }
+
+        let mut chars = Vec::new();
+        let mut split_char_starts = Vec::with_capacity(splits.len());
+        let mut split_char_ends = Vec::with_capacity(splits.len());
+        let mut split_texts = Vec::with_capacity(splits.len());
+        let mut last_end_offset = None;
+        for (i, (ns_split, offsets, _)) in splits.iter().enumerate() {
+            if let Some(last_end) = last_end_offset {
+                if offsets.0 > last_end {
+                    chars.push('\0');
+                }
+            }
+            let start = chars.len();
+            let is_in_split_repeat = split_repeats.iter().any(|&(s, e, _)| i >= s && i < e);
+            if is_in_split_repeat {
+                for _ in ns_split.chars() {
+                    chars.push('\0');
+                }
+            } else {
+                chars.extend(ns_split.chars());
+            }
+            let end = chars.len();
+            split_char_starts.push(start);
+            split_char_ends.push(end);
+            split_texts.push(ns_split.to_string());
+            last_end_offset = Some(offsets.1);
+        }
+        std::mem::drop(splits);
+
+        let mut repeats = Vec::new();
+        if repeat {
+            let mut i = 0;
+            while i < chars.len() {
+                if let Some((start, pattern_end, count)) = find_multichar_repeats_window(&chars, i, self.window_size) {
+                    let pat_len = pattern_end - start;
+                    let repeat_len = count * pat_len;
+                    repeats.push((start, start + repeat_len, pat_len, count));
+                    i = start + repeat_len;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+
+
+
         pretokenized.split(|i, mut ns| {
-            // Check if this split index is part of a split repeat run
+            let text = ns.get().to_owned();
+            if text.is_empty() {
+                return Ok(vec![]);
+            }
+
+            // 1. Check cross-split single-character repeats
             if repeat {
                 if let Some(&(start, end, mut c)) = split_repeats.iter().find(|&&(start, end, _)| i >= start && i < end) {
                     if i == start {
@@ -732,133 +842,88 @@ impl PreTokenizer for Decomposer {
                         }
                         return split_processed(ns);
                     } else {
-                        // Discard subsequent splits in the repeat run
                         return Ok(vec![]);
                     }
                 }
             }
 
-            let text = ns.get().to_owned();
-            if text.is_empty() {
-                return Ok(vec![]);
-            }
-
-            if repeat {
-                if let Some((start, end, count)) = find_multichar_repeats(&text) {
-                    let pat_len = end - start;
-                    let repeat_end = start + count * pat_len;
-                    
-                    let mut parts = Vec::new();
-                    
-                    // 1. Prefix
-                    if start > 0 {
-                        let prefix_ns = ns.slice(Range::Normalized(0..start)).unwrap();
-                        parts.extend(split_processed(process_piece(prefix_ns, capitalize, serialize)?)?);
-                    }
-                    
-                    // 2. Repeat run
-                    let run_ns = ns.slice(Range::Normalized(start..repeat_end)).unwrap();
-                    let mut base_ns = run_ns.slice(Range::Normalized(0..pat_len)).unwrap();
-                    base_ns = process_piece(base_ns, capitalize, serialize)?;
-                    if let Some(mr_pua) = Mod::MultiRepeat(0, pat_len, count).to_pua_string() {
-                        base_ns.prepend(&mr_pua);
-                    }
-                    parts.extend(split_processed(base_ns)?);
-                    
-                    // 3. Suffix
-                    if repeat_end < ns.len() {
-                        let suffix_ns = ns.slice(Range::Normalized(repeat_end..ns.len())).unwrap();
-                        parts.extend(split_processed(process_piece(suffix_ns, capitalize, serialize)?)?);
-                    }
-                    
-                    return Ok(parts);
-                }
-            }
-
-            if !repeat {
-                return Ok(split_processed(process_piece(ns, capitalize, serialize)?)?);
-            }
-
-            let boundaries = find_repeat_boundaries(&text);
-            if boundaries.is_empty() {
-                return Ok(vec![]);
-            }
-
-            if boundaries.len() == 1 && !boundaries[0].2 {
-                return Ok(split_processed(process_piece(ns, capitalize, serialize)?)?);
-            }
-
-            let mut pieces: Vec<(NormalizedString, bool)> = Vec::with_capacity(boundaries.len());
-            for &(start, end, is_repeat) in &boundaries {
-                let piece = ns
-                    .slice(Range::Normalized(start..end))
-                    .ok_or("Failed to slice normalized string")?;
-                pieces.push((piece, is_repeat));
-            }
-
-            let mut results: Vec<NormalizedString> = Vec::with_capacity(pieces.len());
-            for (mut piece, is_repeat) in pieces {
-                if is_repeat {
-                    let piece_text = piece.get().to_owned();
-                    let mut repeat_char = piece_text.chars().next().unwrap();
-                    let count = piece_text.chars().count();
-                    let mut is_upper = false;
-                    if capitalize && repeat_char.is_uppercase() {
-                        is_upper = true;
-                        repeat_char = repeat_char.to_lowercase().next().unwrap();
-                    }
-                    apply_repeat_transform(&mut piece, repeat_char, count);
-                    if is_upper {
-                        if let Some(cap_pua) = Mod::Capitalize(0).to_pua_string() {
-                            piece.prepend(&cap_pua);
-                        }
-                    }
-                    if split_operators {
-                        let mut prefix_chars = Vec::new();
-                        let mut prefix_len = 0;
-                        for c in piece.get().chars() {
-                            if is_pua(c) {
-                                prefix_chars.push(c);
-                                prefix_len += c.len_utf8();
-                            } else {
-                                break;
-                            }
-                        }
-                        let mut char_idx = 0;
-                        let mut current_offset = 0;
-                        while char_idx < prefix_chars.len() {
-                            let cp = prefix_chars[char_idx] as u32;
-                            let num_chars = match cp {
-                                0xE100..=0xE10F => 2,
-                                0xE200 => 3,
-                                0xE201 => 4,
-                                _ => 1,
-                            };
-                            let end_char_idx = std::cmp::min(char_idx + num_chars, prefix_chars.len());
-                            let mut chunk_len = 0;
-                            for i in char_idx..end_char_idx {
-                                chunk_len += prefix_chars[i].len_utf8();
-                            }
-                            let op_chunk = piece
-                                .slice(Range::Normalized(current_offset..current_offset + chunk_len))
-                                .ok_or("Failed to slice repeat operator chunk")?;
-                            results.push(op_chunk);
-                            current_offset += chunk_len;
-                            char_idx = end_char_idx;
-                        }
-                        let base_ns = piece
-                            .slice(Range::Normalized(prefix_len..piece.len()))
-                            .ok_or("Failed to slice repeat base")?;
-                        results.push(base_ns);
-                    } else {
-                        results.push(piece);
-                    }
+            let process_and_split_piece = |piece: NormalizedString, rep: bool| -> Result<Vec<NormalizedString>> {
+                if rep {
+                    decompose_single_char_repeats(piece, capitalize, serialize, &split_processed)
                 } else {
-                    results.extend(split_processed(process_piece(piece, capitalize, serialize)?)?);
+                    let processed = process_piece(piece, capitalize, serialize)?;
+                    split_processed(processed)
                 }
+            };
+
+            // 2. Check multi-character repeats
+            if repeat && !repeats.is_empty() {
+                let s_start = split_char_starts[i];
+                let s_end = split_char_ends[i];
+                let ns_len_chars = text.chars().count();
+                let mut byte_indices = Vec::with_capacity(ns_len_chars + 1);
+                for (b_idx, _) in text.char_indices() {
+                    byte_indices.push(b_idx);
+                }
+                byte_indices.push(text.len());
+
+                let mut parts = Vec::new();
+                let mut curr_char = s_start;
+                while curr_char < s_end {
+                    if let Some(&(r_start, r_end, pat_len, count)) = repeats.iter().find(|&&(r_start, r_end, _, _)| {
+                        curr_char >= r_start && curr_char < r_end
+                    }) {
+                        if curr_char == r_start {
+                            let pattern_end_char = r_start + pat_len;
+                            let pattern_chars_in_split = std::cmp::min(pattern_end_char, s_end) - r_start;
+                            
+                            let start_byte = byte_indices[curr_char - s_start];
+                            let end_byte = byte_indices[curr_char - s_start + pattern_chars_in_split];
+                            
+                            let mut base_ns = ns.slice(Range::Normalized(start_byte..end_byte)).unwrap();
+                            if pattern_end_char > s_end {
+                                let mut chars_to_append = String::new();
+                                let mut chars_needed = pattern_end_char - s_end;
+                                let mut next_s = i + 1;
+                                while chars_needed > 0 && next_s < split_texts.len() {
+                                    let next_text = &split_texts[next_s];
+                                    let next_len = next_text.chars().count();
+                                    let take = std::cmp::min(chars_needed, next_len);
+                                    let take_str: String = next_text.chars().take(take).collect();
+                                    chars_to_append.push_str(&take_str);
+                                    chars_needed -= take;
+                                    next_s += 1;
+                                }
+                                base_ns.append(&chars_to_append);
+                            }
+                            
+                            let mut processed_base = process_piece(base_ns, capitalize, serialize)?;
+                            if let Some(mr_pua) = Mod::MultiRepeat(0, pat_len, count).to_pua_string() {
+                                processed_base.prepend(&mr_pua);
+                            }
+                            parts.extend(split_processed(processed_base)?);
+                        }
+                        curr_char = std::cmp::max(curr_char + 1, r_end);
+                    } else {
+                        let next_repeat_start = repeats.iter()
+                            .map(|r| r.0)
+                            .filter(|&start| start > curr_char)
+                            .min()
+                            .unwrap_or(s_end);
+                        let chunk_end = std::cmp::min(next_repeat_start, s_end);
+                        
+                        let start_byte = byte_indices[curr_char - s_start];
+                        let end_byte = byte_indices[chunk_end - s_start];
+                        let piece_ns = ns.slice(Range::Normalized(start_byte..end_byte)).unwrap();
+                        parts.extend(process_and_split_piece(piece_ns, repeat)?);
+                        curr_char = chunk_end;
+                    }
+                }
+                return Ok(parts);
             }
 
-            Ok(results)
+            // 3. Fallback: process the entire split (including single-character repeats if repeat is true)
+            process_and_split_piece(ns, repeat)
         })
     }
 }
@@ -1226,6 +1291,346 @@ mod tests {
         assert!(s.contains("\"split_operators\":true"));
         let pretok2: Decomposer = serde_json::from_str(&s).unwrap();
         assert_eq!(pretok, pretok2);
+    }
+
+    #[test]
+    fn test_multi_string_repeats() {
+        let pretok = Decomposer::new(true, true, true, true);
+        let mut pretokenized = PreTokenizedString::from("abcabcabcdef");
+        pretokenized.split(|_, ns| {
+            Ok(vec![
+                ns.slice(Range::Normalized(0..3)).unwrap(),
+                ns.slice(Range::Normalized(3..6)).unwrap(),
+                ns.slice(Range::Normalized(6..7)).unwrap(),
+                ns.slice(Range::Normalized(7..9)).unwrap(),
+                ns.slice(Range::Normalized(9..12)).unwrap(),
+            ])
+        }).unwrap();
+        
+        pretok.pre_tokenize(&mut pretokenized).unwrap();
+        
+        let tokens: Vec<String> = pretokenized
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+            
+        assert_eq!(
+            tokens,
+            vec!["\u{E201}\u{E000}\u{E003}\u{E003}", "abc", "def"]
+        );
+
+        // Test variation: ['ab', 'ca', 'b', 'c', 'abcabc']
+        let mut pretokenized2 = PreTokenizedString::from("abcabcabcabc");
+        pretokenized2.split(|_, ns| {
+            Ok(vec![
+                ns.slice(Range::Normalized(0..2)).unwrap(),
+                ns.slice(Range::Normalized(2..4)).unwrap(),
+                ns.slice(Range::Normalized(4..5)).unwrap(),
+                ns.slice(Range::Normalized(5..6)).unwrap(),
+                ns.slice(Range::Normalized(6..12)).unwrap(),
+            ])
+        }).unwrap();
+
+        pretok.pre_tokenize(&mut pretokenized2).unwrap();
+
+        let tokens2: Vec<String> = pretokenized2
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+
+        assert_eq!(
+            tokens2,
+            vec!["\u{E201}\u{E000}\u{E003}\u{E004}", "abc"]
+        );
+    }
+
+    #[test]
+    fn test_multi_string_repeats_no_split() {
+        let pretok = Decomposer::new(true, true, true, false);
+        let mut pretokenized = PreTokenizedString::from("abcabcabcdef");
+        pretokenized.split(|_, ns| {
+            Ok(vec![
+                ns.slice(Range::Normalized(0..3)).unwrap(),
+                ns.slice(Range::Normalized(3..6)).unwrap(),
+                ns.slice(Range::Normalized(6..7)).unwrap(),
+                ns.slice(Range::Normalized(7..9)).unwrap(),
+                ns.slice(Range::Normalized(9..12)).unwrap(),
+            ])
+        }).unwrap();
+        
+        pretok.pre_tokenize(&mut pretokenized).unwrap();
+        
+        let tokens: Vec<String> = pretokenized
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+            
+        assert_eq!(
+            tokens,
+            vec!["\u{E201}\u{E000}\u{E003}\u{E003}abc", "def"]
+        );
+    }
+
+    #[test]
+    fn test_multi_string_repeats_long() {
+        let pretok = Decomposer::new(true, true, true, false);
+        let mut input = "abc".repeat(10);
+        input.push_str("def");
+        
+        let mut pretokenized = PreTokenizedString::from(input.as_str());
+        pretokenized.split(|_, ns| {
+            let mut splits = Vec::new();
+            splits.push(ns.slice(Range::Normalized(0..3)).unwrap());
+            splits.push(ns.slice(Range::Normalized(3..6)).unwrap());
+            splits.push(ns.slice(Range::Normalized(6..7)).unwrap());
+            splits.push(ns.slice(Range::Normalized(7..9)).unwrap());
+            for i in 3..10 {
+                splits.push(ns.slice(Range::Normalized(i*3 .. (i+1)*3)).unwrap());
+            }
+            splits.push(ns.slice(Range::Normalized(30..33)).unwrap());
+            Ok(splits)
+        }).unwrap();
+        
+        pretok.pre_tokenize(&mut pretokenized).unwrap();
+        
+        let tokens: Vec<String> = pretokenized
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+            
+        assert_eq!(
+            tokens,
+            vec!["\u{E201}\u{E000}\u{E003}\u{E00A}abc", "def"]
+        );
+
+        use crate::decoders::decomposer::DecomposerDecoder;
+        use crate::tokenizer::Decoder;
+        let decoder = DecomposerDecoder::new(true, true, true, false);
+        let decoded = decoder.decode(tokens).unwrap();
+        assert_eq!(decoded, input);
+    }
+
+    #[test]
+    fn test_multi_string_repeats_nested() {
+        let pretok = Decomposer::new(true, true, true, false);
+        let mut pretokenized = PreTokenizedString::from("abcabcabcabc");
+        pretokenized.split(|_, ns| {
+            Ok(vec![
+                ns.slice(Range::Normalized(0..2)).unwrap(),
+                ns.slice(Range::Normalized(2..4)).unwrap(),
+                ns.slice(Range::Normalized(4..6)).unwrap(),
+                ns.slice(Range::Normalized(6..12)).unwrap(),
+            ])
+        }).unwrap();
+
+        pretok.pre_tokenize(&mut pretokenized).unwrap();
+
+        let tokens: Vec<String> = pretokenized
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+
+        assert_eq!(
+            tokens,
+            vec!["\u{E201}\u{E000}\u{E003}\u{E004}abc"]
+        );
+        
+        use crate::decoders::decomposer::DecomposerDecoder;
+        use crate::tokenizer::Decoder;
+        let decoder = DecomposerDecoder::new(true, true, true, false);
+        let decoded = decoder.decode(tokens).unwrap();
+        assert_eq!(decoded, "abcabcabcabc");
+
+        // Test variation: ['ab', 'ca', 'b', 'c', 'abcabc']
+        let mut pretokenized2 = PreTokenizedString::from("abcabcabcabc");
+        pretokenized2.split(|_, ns| {
+            Ok(vec![
+                ns.slice(Range::Normalized(0..2)).unwrap(),
+                ns.slice(Range::Normalized(2..4)).unwrap(),
+                ns.slice(Range::Normalized(4..5)).unwrap(),
+                ns.slice(Range::Normalized(5..6)).unwrap(),
+                ns.slice(Range::Normalized(6..12)).unwrap(),
+            ])
+        }).unwrap();
+
+        pretok.pre_tokenize(&mut pretokenized2).unwrap();
+
+        let tokens2: Vec<String> = pretokenized2
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+
+        assert_eq!(
+            tokens2,
+            vec!["\u{E201}\u{E000}\u{E003}\u{E004}abc"]
+        );
+        
+        let decoded2 = decoder.decode(tokens2).unwrap();
+        assert_eq!(decoded2, "abcabcabcabc");
+    }
+
+    #[test]
+    fn test_window_size_parameterized() {
+        let pretok = Decomposer::new(true, true, true, false);
+        assert_eq!(
+            normalized_splits("abcabc", &pretok),
+            vec!["\u{E201}\u{E000}\u{E003}\u{E002}abc"]
+        );
+        
+        let mut pretok_small = Decomposer::new(true, true, true, false);
+        pretok_small.window_size = 5;
+        assert_eq!(
+            normalized_splits("abcabc", &pretok_small),
+            vec!["abcabc"]
+        );
+    }
+
+    #[test]
+    fn test_split_repeats_and_multichar_overlap() {
+        let pretok = Decomposer::new(true, true, true, false);
+        let mut pretokenized = PreTokenizedString::from("        if if_not_found_coords");
+        pretokenized.split(|_, ns| {
+            Ok(vec![
+                ns.slice(Range::Normalized(0..1)).unwrap(),
+                ns.slice(Range::Normalized(1..2)).unwrap(),
+                ns.slice(Range::Normalized(2..3)).unwrap(),
+                ns.slice(Range::Normalized(3..4)).unwrap(),
+                ns.slice(Range::Normalized(4..5)).unwrap(),
+                ns.slice(Range::Normalized(5..6)).unwrap(),
+                ns.slice(Range::Normalized(6..7)).unwrap(),
+                ns.slice(Range::Normalized(7..8)).unwrap(),
+                ns.slice(Range::Normalized(8..10)).unwrap(),
+                ns.slice(Range::Normalized(10..11)).unwrap(),
+                ns.slice(Range::Normalized(11..30)).unwrap(),
+            ])
+        }).unwrap();
+
+        pretok.pre_tokenize(&mut pretokenized).unwrap();
+
+        let tokens: Vec<String> = pretokenized
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+
+        assert_eq!(
+            tokens,
+            vec![
+                "\u{e200}\u{e000}\u{e008} ", "if", " ", "if_not_found_coords"
+            ]
+        );
+
+        use crate::decoders::decomposer::DecomposerDecoder;
+        use crate::tokenizer::Decoder;
+        let decoder = DecomposerDecoder::new(true, true, true, false);
+        let decoded = decoder.decode(tokens).unwrap();
+        assert_eq!(decoded, "        if if_not_found_coords");
+    }
+
+    #[test]
+    fn test_split_repeats_and_multichar_overlap_split_ops() {
+        let pretok = Decomposer::new(true, true, true, true);
+        let mut pretokenized = PreTokenizedString::from("        if if_not_found_coords");
+        pretokenized.split(|_, ns| {
+            Ok(vec![
+                ns.slice(Range::Normalized(0..1)).unwrap(),
+                ns.slice(Range::Normalized(1..2)).unwrap(),
+                ns.slice(Range::Normalized(2..3)).unwrap(),
+                ns.slice(Range::Normalized(3..4)).unwrap(),
+                ns.slice(Range::Normalized(4..5)).unwrap(),
+                ns.slice(Range::Normalized(5..6)).unwrap(),
+                ns.slice(Range::Normalized(6..7)).unwrap(),
+                ns.slice(Range::Normalized(7..8)).unwrap(),
+                ns.slice(Range::Normalized(8..10)).unwrap(),
+                ns.slice(Range::Normalized(10..11)).unwrap(),
+                ns.slice(Range::Normalized(11..30)).unwrap(),
+            ])
+        }).unwrap();
+
+        pretok.pre_tokenize(&mut pretokenized).unwrap();
+
+        let tokens: Vec<String> = pretokenized
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+
+        assert_eq!(
+            tokens,
+            vec![
+                "\u{e200}\u{e000}\u{e008}", " ", "if", " ", "if_not_found_coords"
+            ]
+        );
+
+        use crate::decoders::decomposer::DecomposerDecoder;
+        use crate::tokenizer::Decoder;
+        let decoder = DecomposerDecoder::new(true, true, true, true);
+        let decoded = decoder.decode(tokens).unwrap();
+        assert_eq!(decoded, "        if if_not_found_coords");
+    }
+
+    #[test]
+    fn test_newline_gap_spaces() {
+        let pretok = Decomposer::new(true, true, true, false);
+        let mut pretokenized = PreTokenizedString::from("a )\n   b");
+        pretokenized.split(|_, ns| {
+            Ok(vec![
+                ns.slice(Range::Normalized(0..1)).unwrap(),
+                ns.slice(Range::Normalized(1..3)).unwrap(),
+                ns.slice(Range::Normalized(4..7)).unwrap(),
+                ns.slice(Range::Normalized(7..8)).unwrap(),
+            ])
+        }).unwrap();
+
+        pretok.pre_tokenize(&mut pretokenized).unwrap();
+
+        let tokens: Vec<String> = pretokenized
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+
+        use crate::decoders::decomposer::DecomposerDecoder;
+        use crate::tokenizer::Decoder;
+        let decoder = DecomposerDecoder::new(true, true, true, false);
+        let decoded = decoder.decode(tokens).unwrap();
+        assert_eq!(decoded, "a )   b");
+    }
+
+    #[test]
+    fn test_newline_gap_prevents_merging_repeats() {
+        let pretok = Decomposer::new(true, true, true, false);
+        let mut pretokenized = PreTokenizedString::from("a  \n  b");
+        pretokenized.split(|_, ns| {
+            Ok(vec![
+                ns.slice(Range::Normalized(0..3)).unwrap(), // "a  "
+                ns.slice(Range::Normalized(4..7)).unwrap(), // "  b"
+            ])
+        }).unwrap();
+
+        pretok.pre_tokenize(&mut pretokenized).unwrap();
+
+        let tokens: Vec<String> = pretokenized
+            .get_splits(OffsetReferential::Normalized, OffsetType::Byte)
+            .into_iter()
+            .map(|(s, _, _)| s.to_string())
+            .collect();
+
+        for t in &tokens {
+            assert!(!t.contains('\u{e200}'));
+        }
+
+        use crate::decoders::decomposer::DecomposerDecoder;
+        use crate::tokenizer::Decoder;
+        let decoder = DecomposerDecoder::new(true, true, true, false);
+        let decoded = decoder.decode(tokens).unwrap();
+        assert_eq!(decoded, "a    b");
     }
 }
 

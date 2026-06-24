@@ -893,23 +893,36 @@ impl PyDecomposer {
         setter!(self_, Decomposer, split_operators, split_operators);
     }
 
+    #[getter]
+    fn get_window_size(self_: PyRef<Self>) -> usize {
+        getter!(self_, Decomposer, window_size)
+    }
+
+    #[setter]
+    fn set_window_size(self_: PyRef<Self>, window_size: usize) {
+        setter!(self_, Decomposer, window_size, window_size);
+    }
+
     #[new]
     #[pyo3(
-        signature = (capitalize = true, repeat = true, serialize = true, split_operators = true),
-        text_signature = "(self, capitalize=True, repeat=True, serialize=True, split_operators=True)"
+        signature = (capitalize = true, repeat = true, serialize = true, split_operators = true, window_size = 16),
+        text_signature = "(self, capitalize=True, repeat=True, serialize=True, split_operators=True, window_size=16)"
     )]
     fn new(
         capitalize: bool,
         repeat: bool,
         serialize: bool,
         split_operators: bool,
+        window_size: usize,
     ) -> PyClassInitializer<Self> {
-        PyClassInitializer::<PyPreTokenizer>::from(PyPreTokenizer::from(Decomposer::new(
+        let mut decomposer = Decomposer::new(
             capitalize,
             repeat,
             serialize,
             split_operators,
-        )))
+        );
+        decomposer.window_size = window_size;
+        PyClassInitializer::<PyPreTokenizer>::from(PyPreTokenizer::from(decomposer))
         .add_subclass(PyDecomposer {})
     }
 }

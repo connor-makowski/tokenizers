@@ -135,7 +135,7 @@ class TestDecomposer:
 
     def test_decoding(self):
         decoder = Decomposer(capitalize=True, repeat=True, serialize=True, split_operators=True)
-        assert decoder.decode(["\uE100", "hello", " ", "\uE100", "world"]) == "Hello World"
+        assert decoder.decode(["\uE100\uE000", "hello", " ", "\uE100\uE000", "world"]) == "Hello World"
 
 
 class TestStrip:

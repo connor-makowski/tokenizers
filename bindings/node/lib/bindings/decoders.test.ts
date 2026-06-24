@@ -117,6 +117,6 @@ describe('decomposerDecoder', () => {
 
   it('can decode arrays of strings with split tokens', () => {
     const decoder = decomposerDecoder(true, true, true, true)
-    expect(decoder.decode(['\u{E100}', 'hello', ' ', '\u{E100}', 'world'])).toEqual('Hello World')
+    expect(decoder.decode(['\u{E100}\u{E000}', 'hello', ' ', '\u{E100}\u{E000}', 'world'])).toEqual('Hello World')
   })
 })

@@ -78,7 +78,7 @@ describe('decomposerPreTokenizer', () => {
   it('can pre-tokenize strings with splitting', () => {
     const pretok = decomposerPreTokenizer(true, true, true, true)
     expect(pretok.preTokenizeString('Hello')).toEqual([
-      ['\u{E100}', [0, 1]],
+      ['\u{E100}\u{E000}', [0, 1]],
       ['hello', [0, 5]],
     ])
   })

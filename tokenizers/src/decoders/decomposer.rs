@@ -369,6 +369,7 @@ mod tests {
         let dec = DecomposerDecoder::new(false, true, false, false);
         assert_eq!(decode(&["\u{E201}\u{E000}\u{E003}\u{E003}abc"], &dec), "abcabcabc");
         assert_eq!(decode(&["\u{E201}\u{E001}\u{E003}\u{E002}abcd"], &dec), "abcbcd");
+        assert_eq!(decode(&["\u{E201}\u{E000}\u{E003}\u{E00A}abc"], &dec), "abc".repeat(10));
     }
 
     #[test]
