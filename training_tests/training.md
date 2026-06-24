@@ -28,6 +28,9 @@ To run the training and evaluation suite successfully, you must configure a virt
    ```
    *(Note: This requires a Rust toolchain `cargo` to be installed on your system to compile the source code).*
 
+4. **Ensure the Go language is installed(Optional)**
+   The go benchmarking in `downstream_tests.py` relies on the `gofmt` command. If this isn't present it falls back to basic bracket matching which gives unrealistically high success rates.
+
 ---
 
 ## 2. Execution Order
