@@ -7,6 +7,7 @@ def mock_version(package_name):
 importlib.metadata.version = mock_version
 
 import os
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 import re
 import sys
 import time
@@ -303,8 +304,11 @@ def main():
         bos_token_id=tokenizer.token_to_id("[CLS]"),
         eos_token_id=tokenizer.token_to_id("[SEP]"),
         pad_token_id=tokenizer.token_to_id("[PAD]"),
+        use_cache=False,
     )
     model = GPT2LMHeadModel(config).to(device)
+    if args.model_size == "125M":
+        model.gradient_checkpointing_enable()
     
     num_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"Model parameters: {num_params:,}")
