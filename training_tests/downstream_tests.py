@@ -28,12 +28,14 @@ def load_validation_prompts(dataset_name, dataset_config, split, text_column, nu
             continue
             
         if is_code:
-            # Code prompt: Extract up to the function definition colon ':' (usually the first line)
+            # Code prompt: Extract the function signature (usually the first line)
             lines = text.split("\n")
             prompt = lines[0]
             target = "\n".join(lines[1:])
-            # Make sure it looks like a python function signature
-            if prompt.strip().startswith("def ") and prompt.strip().endswith(":"):
+            # Make sure it looks like a valid python definition or go definition
+            is_python = prompt.strip().startswith("def ") and prompt.strip().endswith(":")
+            is_go = prompt.strip().startswith("func ")
+            if is_python or is_go:
                 prompts.append(prompt)
                 targets.append(target)
         else:
@@ -62,18 +64,75 @@ def get_repetition_rate(text, n=2):
     unique_ngrams = set(ngrams)
     return 1.0 - (len(unique_ngrams) / len(ngrams))
 
-def test_syntax_validity(prompt, completion):
-    full_code = prompt + "\n" + completion
-    try:
-        ast.parse(full_code)
-        return True
-    except SyntaxError:
-        return False
+def test_syntax_validity(prompt, completion, is_go=False):
+    if is_go:
+        # Check Go syntax using gofmt if available, otherwise fallback to bracket matching
+        import subprocess
+        import tempfile
+        
+        full_code = "package main\n\n" + prompt + " " + completion
+        if not full_code.strip().endswith("}"):
+            full_code += "\n}"
+            
+        try:
+            # Check if gofmt is available
+            subprocess.run(["gofmt", "-h"], capture_output=True)
+            with tempfile.NamedTemporaryFile("w", suffix=".go", delete=False) as f:
+                f.write(full_code)
+                temp_name = f.name
+            try:
+                res_check = subprocess.run(["gofmt", "-e", temp_name], capture_output=True)
+                return res_check.returncode == 0
+            finally:
+                os.remove(temp_name)
+        except Exception:
+            pass
+            
+        # Fallback: matching braces, brackets, parentheses, and quotes
+        stack = []
+        mapping = {")": "(", "}": "{", "]": "["}
+        in_string = False
+        string_char = None
+        escaped = False
+        
+        for i, char in enumerate(full_code):
+            if escaped:
+                escaped = False
+                continue
+            if char == "\\":
+                escaped = True
+                continue
+            if in_string:
+                if char == string_char:
+                    in_string = False
+                continue
+            else:
+                if char in ['"', "'", '`']:
+                    in_string = True
+                    string_char = char
+                    continue
+                    
+            if char in mapping.values():
+                stack.append(char)
+            elif char in mapping.keys():
+                if not stack or stack[-1] != mapping[char]:
+                    return False
+                stack.pop()
+                
+        return not in_string and len(stack) == 0
+    else:
+        # Python syntax
+        full_code = prompt + "\n" + completion
+        try:
+            ast.parse(full_code)
+            return True
+        except SyntaxError:
+            return False
 
-def run_evaluation(dataset, tokenizer_type, prompts, is_code=False):
-    checkpoint_dir = f"training_tests/checkpoints/{dataset}_{tokenizer_type}"
+def run_evaluation(dataset, tokenizer_type, seed, prompts, is_code=False, is_go=False):
+    checkpoint_dir = f"training_tests/checkpoints/{dataset}_{tokenizer_type}_seed{seed}"
     if not os.path.exists(checkpoint_dir):
-        print(f"Checkpoint directory {checkpoint_dir} not found. Skipping {tokenizer_type}.")
+        print(f"Checkpoint directory {checkpoint_dir} not found. Skipping seed {seed} for {tokenizer_type}.")
         return None
         
     print(f"\nEvaluating downstream task for {dataset} ({tokenizer_type})...")
@@ -137,7 +196,7 @@ def run_evaluation(dataset, tokenizer_type, prompts, is_code=False):
         total_generation_time += generation_time
         
         if is_code:
-            if test_syntax_validity(prompt, completion):
+            if test_syntax_validity(prompt, completion, is_go=is_go):
                 syntax_success_count += 1
         else:
             repetition_rates.append(get_repetition_rate(completion, n=2))
@@ -165,13 +224,23 @@ def run_evaluation(dataset, tokenizer_type, prompts, is_code=False):
     return results
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--num_seeds", type=int, default=1, choices=[1, 2, 3, 4, 5])
+    parser.add_argument("--num_prompts", type=int, default=100)
+    args = parser.parse_args()
+
+    PREDEFINED_SEEDS = [42, 100, 2026, 7, 999]
+    active_seeds = PREDEFINED_SEEDS[:args.num_seeds]
+
     datasets = [
-        {"name": "tinystories", "path": "roneneldan/TinyStories", "config": None, "text_column": "text", "is_code": False},
-        {"name": "csn-python", "path": "code-search-net/code_search_net", "config": "python", "text_column": "func_code_string", "is_code": True}
+        {"name": "tinystories", "path": "roneneldan/TinyStories", "config": None, "text_column": "text", "is_code": False, "is_go": False},
+        {"name": "csn-python", "path": "code-search-net/code_search_net", "config": "python", "text_column": "func_code_string", "is_code": True, "is_go": False},
+        {"name": "csn-go", "path": "code-search-net/code_search_net", "config": "go", "text_column": "func_code_string", "is_code": True, "is_go": True}
     ]
     
     tokenizer_types = ["baseline", "decomposer", "llama3", "llama3_decomposer"]
-    num_prompts = 100
+    num_prompts = args.num_prompts
     
     all_results = {}
     
@@ -184,33 +253,71 @@ def main():
             print(f"Failed to load prompts for dataset {ds['name']}. Skipping.")
             continue
             
-        ds_results = []
+        ds_results = {}
         for tok_type in tokenizer_types:
-            res = run_evaluation(ds["name"], tok_type, prompts, ds["is_code"])
-            if res:
-                ds_results.append(res)
-                
+            ds_results[tok_type] = []
+            for seed in active_seeds:
+                res = run_evaluation(ds["name"], tok_type, seed, prompts, ds["is_code"], is_go=ds["is_go"])
+                if res:
+                    ds_results[tok_type].append(res)
+                    
         all_results[ds["name"]] = ds_results
         
     # Generate downstream markdown report
     report = "# Downstream Tasks Evaluation Report\n\n"
     report += "This report evaluates the inference-time performance (latency, token length efficiency, and generation success metrics) "
-    report += "for the models trained under the different tokenization configurations.\n\n"
+    report += f"for the models trained under the different tokenization configurations across {args.num_seeds} seed(s).\n\n"
+    report += f"Predefined seed list used: {active_seeds}\n\n"
     
-    for ds_name, results_list in all_results.items():
-        if not results_list:
+    for ds_name, tok_results_dict in all_results.items():
+        has_any_results = any(len(lst) > 0 for lst in tok_results_dict.values())
+        if not has_any_results:
             continue
             
-        is_code = ds_name == "csn-python"
-        ds_label = "CSN-Python (Code Generation)" if is_code else "TinyStories (Natural Language Generation)"
-        metric_label = results_list[0]["success_metric_label"]
-        
+        if ds_name == "csn-python":
+            ds_label = "CSN-Python (Code Generation)"
+        elif ds_name == "csn-go":
+            ds_label = "CSN-Go (Code Generation)"
+        else:
+            ds_label = "TinyStories (Natural Language Generation)"
+            
+        metric_label = "Success Rate (%)"
+        for tok_type, r_list in tok_results_dict.items():
+            if r_list:
+                metric_label = r_list[0]["success_metric_label"]
+                break
+                
         report += f"## Dataset: {ds_label}\n\n"
         report += f"| Tokenizer Type | Avg Tokens Generated | Avg Chars Generated | Tokens / Sec | Chars / Sec (Text Speed) | {metric_label} |\n"
         report += "|---|---|---|---|---|---|\n"
         
-        for r in results_list:
-            report += f"| **{r['tokenizer_type']}** | {r['avg_tokens_generated']:.1f} | {r['avg_chars_generated']:.1f} | {r['tokens_per_sec']:.1f} | {r['chars_per_sec']:.1f} | {r['success_rate']:.2f}% |\n"
+        def get_stat(r_list, key, fmt="{:.1f}"):
+            values = [r[key] for r in r_list if r is not None and key in r]
+            if not values:
+                return "N/A"
+            if len(values) == 1:
+                return fmt.format(values[0])
+            import math
+            n = len(values)
+            mean = sum(values) / n
+            variance = sum((x - mean) ** 2 for x in values) / n
+            std = math.sqrt(variance)
+            return f"{fmt.format(mean)} ± {fmt.format(std)}"
+            
+        for tok_type in tokenizer_types:
+            r_list = tok_results_dict.get(tok_type, [])
+            if not r_list:
+                report += f"| **{tok_type}** | N/A | N/A | N/A | N/A | N/A |\n"
+                continue
+                
+            report += (
+                f"| **{tok_type}** | "
+                f"{get_stat(r_list, 'avg_tokens_generated', '{:.1f}')} | "
+                f"{get_stat(r_list, 'avg_chars_generated', '{:.1f}')} | "
+                f"{get_stat(r_list, 'tokens_per_sec', '{:.1f}')} | "
+                f"{get_stat(r_list, 'chars_per_sec', '{:.1f}')} | "
+                f"{get_stat(r_list, 'success_rate', '{:.2f}')}% |\n"
+            )
         report += "\n"
         
     downstream_report_path = "training_tests/downstream_report.md"

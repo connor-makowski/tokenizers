@@ -30,10 +30,7 @@ from tokenizers.trainers import BpeTrainer
 
 from transformers import GPT2Config, GPT2LMHeadModel, get_linear_schedule_with_warmup
 
-# Ensure reproducibility
-torch.manual_seed(42)
-if torch.cuda.is_available():
-    torch.cuda.manual_seed_all(42)
+# Seeding is set dynamically in main() based on the --seed flag
 
 def train_baseline(corpus_path, vocab_size):
     tokenizer = Tokenizer(BPE())
@@ -146,7 +143,7 @@ def prepare_tokenized_data(samples, tokenizer, context_length, desc=""):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dataset", type=str, required=True, choices=["tinystories", "csn-python"])
+    parser.add_argument("--dataset", type=str, required=True, choices=["tinystories", "csn-python", "csn-go"])
     parser.add_argument("--tokenizer_type", type=str, required=True, choices=["baseline", "decomposer", "llama3", "llama3_decomposer"])
     parser.add_argument("--model_size", type=str, default="25M", choices=["25M", "125M"])
     parser.add_argument("--vocab_size", type=int, default=16000)
@@ -157,8 +154,14 @@ def main():
     parser.add_argument("--context_length", type=int, default=None)
     parser.add_argument("--train_samples", type=int, default=None)
     parser.add_argument("--val_samples", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--results_file", type=str, default="results.json")
     args = parser.parse_args()
+
+    # Ensure reproducibility
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
 
     # Set parameters dynamically based on model size class
     if args.model_size == "25M":
@@ -186,9 +189,13 @@ def main():
         dataset_name = "roneneldan/TinyStories"
         dataset_config = None
         text_column = "text"
-    else:  # csn-python
+    elif args.dataset == "csn-python":
         dataset_name = "code-search-net/code_search_net"
         dataset_config = "python"
+        text_column = "func_code_string"
+    elif args.dataset == "csn-go":
+        dataset_name = "code-search-net/code_search_net"
+        dataset_config = "go"
         text_column = "func_code_string"
 
     # 1. Load raw text samples
@@ -406,7 +413,7 @@ def main():
     print(json.dumps(results, indent=2))
     
     # Save model and tokenizer
-    save_dir = f"training_tests/checkpoints/{args.dataset}_{args.tokenizer_type}"
+    save_dir = f"training_tests/checkpoints/{args.dataset}_{args.tokenizer_type}_seed{args.seed}"
     os.makedirs(save_dir, exist_ok=True)
     model.save_pretrained(save_dir)
     tokenizer.save(os.path.join(save_dir, "tokenizer.json"))
