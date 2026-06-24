@@ -239,7 +239,7 @@ def main():
         {"name": "csn-go", "path": "code-search-net/code_search_net", "config": "go", "text_column": "func_code_string", "is_code": True, "is_go": True}
     ]
     
-    tokenizer_types = ["baseline", "decomposer", "llama3", "llama3_decomposer"]
+    tokenizer_types = ["baseline", "decomposer", "decomposer_repeat", "llama3", "llama3_decomposer", "llama3_decomposer_repeat"]
     num_prompts = args.num_prompts
     
     all_results = {}

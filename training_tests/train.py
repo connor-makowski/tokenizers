@@ -63,6 +63,25 @@ def train_decomposer(corpus_path, vocab_size):
     tokenizer.train([corpus_path], trainer)
     return tokenizer
 
+def train_decomposer_repeat(corpus_path, vocab_size):
+    tokenizer = Tokenizer(BPE())
+    tokenizer.pre_tokenizer = Sequence([
+        Metaspace(prepend_scheme="never"),
+        Whitespace(),
+        DecomposerPreTok(capitalize=False, repeat=True, serialize=False, split_operators=False)
+    ])
+    tokenizer.decoder = SequenceDecoder([
+        DecomposerDecoder(capitalize=False, repeat=True, serialize=False, split_operators=False),
+        MetaspaceDecoder(prepend_scheme="never")
+    ])
+    
+    trainer = BpeTrainer(
+        vocab_size=vocab_size,
+        special_tokens=["[UNK]", "[PAD]", "[CLS]", "[SEP]", "[MASK]"]
+    )
+    tokenizer.train([corpus_path], trainer)
+    return tokenizer
+
 def train_llama3(corpus_path, vocab_size):
     tokenizer = Tokenizer(BPE())
     llama3_pat = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
@@ -89,6 +108,26 @@ def train_llama3_decomposer(corpus_path, vocab_size):
     ])
     tokenizer.decoder = SequenceDecoder([
         DecomposerDecoder(capitalize=True, repeat=True, serialize=True, split_operators=True),
+        MetaspaceDecoder(prepend_scheme="never")
+    ])
+    
+    trainer = BpeTrainer(
+        vocab_size=vocab_size,
+        special_tokens=["[UNK]", "[PAD]", "[CLS]", "[SEP]", "[MASK]"]
+    )
+    tokenizer.train([corpus_path], trainer)
+    return tokenizer
+
+def train_llama3_decomposer_repeat(corpus_path, vocab_size):
+    tokenizer = Tokenizer(BPE())
+    llama3_pat = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+    tokenizer.pre_tokenizer = Sequence([
+        Split(llama3_pat, "isolated"),
+        Metaspace(prepend_scheme="never"),
+        DecomposerPreTok(capitalize=False, repeat=True, serialize=False, split_operators=False)
+    ])
+    tokenizer.decoder = SequenceDecoder([
+        DecomposerDecoder(capitalize=False, repeat=True, serialize=False, split_operators=False),
         MetaspaceDecoder(prepend_scheme="never")
     ])
     
@@ -144,7 +183,7 @@ def prepare_tokenized_data(samples, tokenizer, context_length, desc=""):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", type=str, required=True, choices=["tinystories", "csn-python", "csn-go"])
-    parser.add_argument("--tokenizer_type", type=str, required=True, choices=["baseline", "decomposer", "llama3", "llama3_decomposer"])
+    parser.add_argument("--tokenizer_type", type=str, required=True, choices=["baseline", "decomposer", "llama3", "llama3_decomposer", "decomposer_repeat", "llama3_decomposer_repeat"])
     parser.add_argument("--model_size", type=str, default="25M", choices=["25M", "125M"])
     parser.add_argument("--vocab_size", type=int, default=16000)
     parser.add_argument("--max_steps", type=int, default=None)
@@ -214,10 +253,14 @@ def main():
         tokenizer = train_baseline(temp_corpus_path, args.vocab_size)
     elif args.tokenizer_type == "decomposer":
         tokenizer = train_decomposer(temp_corpus_path, args.vocab_size)
+    elif args.tokenizer_type == "decomposer_repeat":
+        tokenizer = train_decomposer_repeat(temp_corpus_path, args.vocab_size)
     elif args.tokenizer_type == "llama3":
         tokenizer = train_llama3(temp_corpus_path, args.vocab_size)
     elif args.tokenizer_type == "llama3_decomposer":
         tokenizer = train_llama3_decomposer(temp_corpus_path, args.vocab_size)
+    elif args.tokenizer_type == "llama3_decomposer_repeat":
+        tokenizer = train_llama3_decomposer_repeat(temp_corpus_path, args.vocab_size)
         
     if os.path.exists(temp_corpus_path):
         os.remove(temp_corpus_path)
