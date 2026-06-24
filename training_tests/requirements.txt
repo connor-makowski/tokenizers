@@ -1,3 +1,3 @@
-torch
-transformers
-accelerate
+torch==2.12.1
+transformers==5.12.1
+accelerate==1.14.0

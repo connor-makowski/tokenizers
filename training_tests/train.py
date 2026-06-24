@@ -148,28 +148,48 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", type=str, required=True, choices=["tinystories", "csn-python"])
     parser.add_argument("--tokenizer_type", type=str, required=True, choices=["baseline", "decomposer", "llama3", "llama3_decomposer"])
+    parser.add_argument("--model_size", type=str, default="25M", choices=["25M", "125M"])
     parser.add_argument("--vocab_size", type=int, default=16000)
-    parser.add_argument("--max_steps", type=int, default=3000)
-    parser.add_argument("--eval_steps", type=int, default=300)
+    parser.add_argument("--max_steps", type=int, default=None)
+    parser.add_argument("--eval_steps", type=int, default=None)
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=5e-4)
-    parser.add_argument("--context_length", type=int, default=256)
+    parser.add_argument("--context_length", type=int, default=None)
+    parser.add_argument("--train_samples", type=int, default=None)
+    parser.add_argument("--val_samples", type=int, default=None)
     parser.add_argument("--results_file", type=str, default="results.json")
     args = parser.parse_args()
+
+    # Set parameters dynamically based on model size class
+    if args.model_size == "25M":
+        max_steps = args.max_steps if args.max_steps is not None else 3000
+        eval_steps = args.eval_steps if args.eval_steps is not None else 300
+        context_length = args.context_length if args.context_length is not None else 256
+        train_samples_count = args.train_samples if args.train_samples is not None else 50000
+        val_samples_count = args.val_samples if args.val_samples is not None else 5000
+        n_embd, n_layer, n_head = 512, 6, 8
+    else:  # 125M
+        max_steps = args.max_steps if args.max_steps is not None else 50000
+        eval_steps = args.eval_steps if args.eval_steps is not None else 2500
+        context_length = args.context_length if args.context_length is not None else 1024
+        train_samples_count = args.train_samples if args.train_samples is not None else 500000
+        val_samples_count = args.val_samples if args.val_samples is not None else 10000
+        n_embd, n_layer, n_head = 768, 12, 12
+
+    # Override parsed args with dynamically selected values to preserve downstream references
+    args.max_steps = max_steps
+    args.eval_steps = eval_steps
+    args.context_length = context_length
 
     # Set dataset specific settings
     if args.dataset == "tinystories":
         dataset_name = "roneneldan/TinyStories"
         dataset_config = None
         text_column = "text"
-        train_samples_count = 50000
-        val_samples_count = 5000
     else:  # csn-python
         dataset_name = "code-search-net/code_search_net"
         dataset_config = "python"
         text_column = "func_code_string"
-        train_samples_count = 50000
-        val_samples_count = 5000
 
     # 1. Load raw text samples
     train_texts = load_dataset_samples(dataset_name, dataset_config, "train", text_column, train_samples_count)
@@ -227,9 +247,9 @@ def main():
         vocab_size=actual_vocab_size,
         n_positions=args.context_length,
         n_ctx=args.context_length,
-        n_embd=512,
-        n_layer=6,
-        n_head=8,
+        n_embd=n_embd,
+        n_layer=n_layer,
+        n_head=n_head,
         bos_token_id=tokenizer.token_to_id("[CLS]"),
         eos_token_id=tokenizer.token_to_id("[SEP]"),
         pad_token_id=tokenizer.token_to_id("[PAD]"),
@@ -384,6 +404,13 @@ def main():
     
     print("\nTraining complete! Results:")
     print(json.dumps(results, indent=2))
+    
+    # Save model and tokenizer
+    save_dir = f"training_tests/checkpoints/{args.dataset}_{args.tokenizer_type}"
+    os.makedirs(save_dir, exist_ok=True)
+    model.save_pretrained(save_dir)
+    tokenizer.save(os.path.join(save_dir, "tokenizer.json"))
+    print(f"Model and tokenizer saved to {save_dir}")
     
     with open(args.results_file, "w") as f:
         json.dump(results, f, indent=2)

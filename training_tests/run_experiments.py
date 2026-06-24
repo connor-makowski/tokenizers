@@ -13,11 +13,12 @@ def run_cmd(cmd):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--max_steps", type=int, default=3000)
-    parser.add_argument("--eval_steps", type=int, default=300)
+    parser.add_argument("--model_size", type=str, default="25M", choices=["25M", "125M"])
+    parser.add_argument("--max_steps", type=int, default=None)
+    parser.add_argument("--eval_steps", type=int, default=None)
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=5e-4)
-    parser.add_argument("--context_length", type=int, default=256)
+    parser.add_argument("--context_length", type=int, default=None)
     parser.add_argument("--python_bin", type=str, default="./venv/bin/python")
     args = parser.parse_args()
 
@@ -41,13 +42,18 @@ def main():
             "training_tests/train.py",
             "--dataset", exp["dataset"],
             "--tokenizer_type", exp["tokenizer_type"],
-            "--max_steps", str(args.max_steps),
-            "--eval_steps", str(args.eval_steps),
+            "--model_size", args.model_size,
             "--batch_size", str(args.batch_size),
             "--lr", str(args.lr),
-            "--context_length", str(args.context_length),
             "--results_file", exp["file"]
         ]
+        if args.max_steps is not None:
+            cmd.extend(["--max_steps", str(args.max_steps)])
+        if args.eval_steps is not None:
+            cmd.extend(["--eval_steps", str(args.eval_steps)])
+        if args.context_length is not None:
+            cmd.extend(["--context_length", str(args.context_length)])
+            
         run_cmd(cmd)
 
     # Read results and generate comparison
