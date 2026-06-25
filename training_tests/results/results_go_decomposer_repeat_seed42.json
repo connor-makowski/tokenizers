@@ -1,0 +1,17 @@
+{
+  "dataset": "csn-go",
+  "tokenizer_type": "decomposer_repeat",
+  "vocab_size": 15743,
+  "model_parameters": 27106816,
+  "total_train_time_sec": 405.61919236183167,
+  "avg_step_time_ms": 11.574670394261677,
+  "tokens_per_sec": 60352.17381470124,
+  "chars_per_sec": 170313.5796460491,
+  "peak_vram_gb": 5.153665065765381,
+  "final_val_loss": 3.4755261651762237,
+  "final_ppl_token": 32.314823150634766,
+  "final_ppl_char": 3.426654577255249,
+  "char_to_token_ratio": 2.8219957771359145,
+  "train_tokens_count": 5856215,
+  "train_chars_count": 16526214
+}

@@ -1,0 +1,17 @@
+{
+  "dataset": "csn-python",
+  "tokenizer_type": "llama3_decomposer",
+  "vocab_size": 16000,
+  "model_parameters": 27238400,
+  "total_train_time_sec": 447.6969916820526,
+  "avg_step_time_ms": 11.529900868733725,
+  "tokens_per_sec": 54679.8402822088,
+  "chars_per_sec": 199721.32970181495,
+  "peak_vram_gb": 5.8252410888671875,
+  "final_val_loss": 4.906395175030842,
+  "final_ppl_token": 135.15130615234375,
+  "final_ppl_char": 3.831575870513916,
+  "char_to_token_ratio": 3.652558761529394,
+  "train_tokens_count": 13701609,
+  "train_chars_count": 50045932
+}
