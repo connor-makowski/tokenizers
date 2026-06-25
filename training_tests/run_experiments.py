@@ -49,13 +49,20 @@ def main():
 
     for exp in experiments:
         for seed in active_seeds:
-            print(f"\n==========================================")
-            print(f"STARTING EXPERIMENT: {exp['dataset']} ({exp['tokenizer_type']}) | Seed: {seed}")
-            print(f"==========================================")
-            
             # Append seed to the results filename
             base_name, ext = os.path.splitext(exp["file"])
             seed_file = f"{base_name}_seed{seed}{ext}"
+            checkpoint_dir = f"training_tests/checkpoints/{exp['dataset']}_{exp['tokenizer_type']}_seed{seed}"
+            
+            if os.path.exists(seed_file) and os.path.exists(checkpoint_dir):
+                print(f"\n==========================================")
+                print(f"SKIPPING EXPERIMENT: {exp['dataset']} ({exp['tokenizer_type']}) | Seed: {seed} (results and checkpoint already exist)")
+                print(f"==========================================")
+                continue
+                
+            print(f"\n==========================================")
+            print(f"STARTING EXPERIMENT: {exp['dataset']} ({exp['tokenizer_type']}) | Seed: {seed}")
+            print(f"==========================================")
             
             cmd = [
                 args.python_bin,
