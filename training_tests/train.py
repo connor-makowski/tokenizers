@@ -194,7 +194,7 @@ def main():
     parser.add_argument("--train_samples", type=int, default=None)
     parser.add_argument("--val_samples", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--results_file", type=str, default="results.json")
+    parser.add_argument("--results_file", type=str, default="training_tests/results/results.json")
     args = parser.parse_args()
 
     # Ensure reproducibility
@@ -462,6 +462,9 @@ def main():
     tokenizer.save(os.path.join(save_dir, "tokenizer.json"))
     print(f"Model and tokenizer saved to {save_dir}")
     
+    results_dir = os.path.dirname(args.results_file)
+    if results_dir:
+        os.makedirs(results_dir, exist_ok=True)
     with open(args.results_file, "w") as f:
         json.dump(results, f, indent=2)
         

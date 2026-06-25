@@ -42,14 +42,14 @@ Execute the `run_experiments.py` script to train the model variations across the
 ```bash
 python training_tests/run_experiments.py --model_size 25M --num_seeds 1
 ```
-* **Output**: Writes result summary JSONs for each configuration to `training_tests/results_*.json` and aggregates metrics across seeds into the comparison report at `training_tests/comparison_report.md`. Model/tokenizer checkpoints are saved in `training_tests/checkpoints/`.
+* **Output**: Writes result summary JSONs for each configuration to `training_tests/results/results_*.json` and aggregates metrics across seeds into the comparison report at `training_tests/results/training_report.md`. Model/tokenizer checkpoints are saved in `training_tests/checkpoints/`.
 
 ### Step 2: Run Downstream Evaluations
 Once training checkpoints are populated, run the `downstream_tests.py` script to test task syntax success rates, tokenization efficiency, and generation throughput.
 ```bash
 python training_tests/downstream_tests.py --num_seeds 1
 ```
-* **Output**: Generates a downstream latency and coherence report at `training_tests/downstream_report.md`.
+* **Output**: Generates a downstream latency and coherence report at `training_tests/results/downstream_report.md`.
 
 ---
 

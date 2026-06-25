@@ -320,7 +320,8 @@ def main():
             )
         report += "\n"
         
-    downstream_report_path = "training_tests/downstream_report.md"
+    downstream_report_path = "training_tests/results/downstream_report.md"
+    os.makedirs(os.path.dirname(downstream_report_path), exist_ok=True)
     with open(downstream_report_path, "w") as f:
         f.write(report)
         

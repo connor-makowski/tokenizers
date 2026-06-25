@@ -24,24 +24,24 @@ def main():
     args = parser.parse_args()
 
     experiments = [
-        {"dataset": "tinystories", "tokenizer_type": "baseline", "file": "training_tests/results_ts_baseline.json"},
-        {"dataset": "tinystories", "tokenizer_type": "decomposer", "file": "training_tests/results_ts_decomposer.json"},
-        {"dataset": "tinystories", "tokenizer_type": "decomposer_repeat", "file": "training_tests/results_ts_decomposer_repeat.json"},
-        {"dataset": "tinystories", "tokenizer_type": "llama3", "file": "training_tests/results_ts_llama3.json"},
-        {"dataset": "tinystories", "tokenizer_type": "llama3_decomposer", "file": "training_tests/results_ts_llama3_decomposer.json"},
-        {"dataset": "tinystories", "tokenizer_type": "llama3_decomposer_repeat", "file": "training_tests/results_ts_llama3_decomposer_repeat.json"},
-        {"dataset": "csn-python", "tokenizer_type": "baseline", "file": "training_tests/results_csn_baseline.json"},
-        {"dataset": "csn-python", "tokenizer_type": "decomposer", "file": "training_tests/results_csn_decomposer.json"},
-        {"dataset": "csn-python", "tokenizer_type": "decomposer_repeat", "file": "training_tests/results_csn_decomposer_repeat.json"},
-        {"dataset": "csn-python", "tokenizer_type": "llama3", "file": "training_tests/results_csn_llama3.json"},
-        {"dataset": "csn-python", "tokenizer_type": "llama3_decomposer", "file": "training_tests/results_csn_llama3_decomposer.json"},
-        {"dataset": "csn-python", "tokenizer_type": "llama3_decomposer_repeat", "file": "training_tests/results_csn_llama3_decomposer_repeat.json"},
-        {"dataset": "csn-go", "tokenizer_type": "baseline", "file": "training_tests/results_go_baseline.json"},
-        {"dataset": "csn-go", "tokenizer_type": "decomposer", "file": "training_tests/results_go_decomposer.json"},
-        {"dataset": "csn-go", "tokenizer_type": "decomposer_repeat", "file": "training_tests/results_go_decomposer_repeat.json"},
-        {"dataset": "csn-go", "tokenizer_type": "llama3", "file": "training_tests/results_go_llama3.json"},
-        {"dataset": "csn-go", "tokenizer_type": "llama3_decomposer", "file": "training_tests/results_go_llama3_decomposer.json"},
-        {"dataset": "csn-go", "tokenizer_type": "llama3_decomposer_repeat", "file": "training_tests/results_go_llama3_decomposer_repeat.json"},
+        {"dataset": "tinystories", "tokenizer_type": "baseline", "file": "training_tests/results/results_ts_baseline.json"},
+        {"dataset": "tinystories", "tokenizer_type": "decomposer", "file": "training_tests/results/results_ts_decomposer.json"},
+        {"dataset": "tinystories", "tokenizer_type": "decomposer_repeat", "file": "training_tests/results/results_ts_decomposer_repeat.json"},
+        {"dataset": "tinystories", "tokenizer_type": "llama3", "file": "training_tests/results/results_ts_llama3.json"},
+        {"dataset": "tinystories", "tokenizer_type": "llama3_decomposer", "file": "training_tests/results/results_ts_llama3_decomposer.json"},
+        {"dataset": "tinystories", "tokenizer_type": "llama3_decomposer_repeat", "file": "training_tests/results/results_ts_llama3_decomposer_repeat.json"},
+        {"dataset": "csn-python", "tokenizer_type": "baseline", "file": "training_tests/results/results_csn_baseline.json"},
+        {"dataset": "csn-python", "tokenizer_type": "decomposer", "file": "training_tests/results/results_csn_decomposer.json"},
+        {"dataset": "csn-python", "tokenizer_type": "decomposer_repeat", "file": "training_tests/results/results_csn_decomposer_repeat.json"},
+        {"dataset": "csn-python", "tokenizer_type": "llama3", "file": "training_tests/results/results_csn_llama3.json"},
+        {"dataset": "csn-python", "tokenizer_type": "llama3_decomposer", "file": "training_tests/results/results_csn_llama3_decomposer.json"},
+        {"dataset": "csn-python", "tokenizer_type": "llama3_decomposer_repeat", "file": "training_tests/results/results_csn_llama3_decomposer_repeat.json"},
+        {"dataset": "csn-go", "tokenizer_type": "baseline", "file": "training_tests/results/results_go_baseline.json"},
+        {"dataset": "csn-go", "tokenizer_type": "decomposer", "file": "training_tests/results/results_go_decomposer.json"},
+        {"dataset": "csn-go", "tokenizer_type": "decomposer_repeat", "file": "training_tests/results/results_go_decomposer_repeat.json"},
+        {"dataset": "csn-go", "tokenizer_type": "llama3", "file": "training_tests/results/results_go_llama3.json"},
+        {"dataset": "csn-go", "tokenizer_type": "llama3_decomposer", "file": "training_tests/results/results_go_llama3_decomposer.json"},
+        {"dataset": "csn-go", "tokenizer_type": "llama3_decomposer_repeat", "file": "training_tests/results/results_go_llama3_decomposer_repeat.json"},
     ]
 
     PREDEFINED_SEEDS = [42, 100, 2026, 7, 999]
@@ -181,7 +181,8 @@ def main():
         markdown_report += f"| **Per-Token Perplexity (PPL)** | {get_val_stats(r_base_list, 'final_ppl_token', '{:.2f}')} | {get_val_stats(r_dec_list, 'final_ppl_token', '{:.2f}')} | {get_val_stats(r_dec_rep_list, 'final_ppl_token', '{:.2f}')} | {get_val_stats(r_llama_list, 'final_ppl_token', '{:.2f}')} | {get_val_stats(r_ldec_list, 'final_ppl_token', '{:.2f}')} | {get_val_stats(r_ldec_rep_list, 'final_ppl_token', '{:.2f}')} |\n"
         markdown_report += f"| **Per-Char Perplexity (PPL)** | {get_val_stats(r_base_list, 'final_ppl_char', '{:.4f}')} | {get_val_stats(r_dec_list, 'final_ppl_char', '{:.4f}')} | {get_val_stats(r_dec_rep_list, 'final_ppl_char', '{:.4f}')} | {get_val_stats(r_llama_list, 'final_ppl_char', '{:.4f}')} | {get_val_stats(r_ldec_list, 'final_ppl_char', '{:.4f}')} | {get_val_stats(r_ldec_rep_list, 'final_ppl_char', '{:.4f}')} |\n\n"
 
-    report_path = "training_tests/training_report.md"
+    report_path = "training_tests/results/training_report.md"
+    os.makedirs(os.path.dirname(report_path), exist_ok=True)
     with open(report_path, "w") as f:
         f.write(markdown_report)
         
