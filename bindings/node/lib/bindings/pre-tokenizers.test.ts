@@ -5,6 +5,7 @@ import {
   sequencePreTokenizer,
   splitPreTokenizer,
   whitespaceSplitPreTokenizer,
+  functionalizerPreTokenizer,
 } from '../../'
 
 describe('byteLevelPreTokenizer', () => {
@@ -65,5 +66,20 @@ describe('sequencePreTokenizer', () => {
     expect(sequence2.constructor.name).toEqual('PreTokenizer')
     const sequence3 = sequencePreTokenizer([punctuation, whitespace])
     expect(sequence3.constructor.name).toEqual('PreTokenizer')
+  })
+})
+
+describe('functionalizerPreTokenizer', () => {
+  it('instantiates correctly with options', () => {
+    const processor = functionalizerPreTokenizer(true, true, true, true)
+    expect(processor.constructor.name).toEqual('PreTokenizer')
+  })
+
+  it('can pre-tokenize strings with splitting', () => {
+    const pretok = functionalizerPreTokenizer(true, true, true, true)
+    expect(pretok.preTokenizeString('Hello')).toEqual([
+      ['\u{E100}\u{E000}', [0, 1]],
+      ['hello', [0, 5]],
+    ])
   })
 })

@@ -253,3 +253,25 @@ pub fn digits_pre_tokenizer(individual_digits: Option<bool>) -> PreTokenizer {
     ))),
   }
 }
+
+#[napi]
+pub fn functionalizer_pre_tokenizer(
+  capitalize: Option<bool>,
+  repeat: Option<bool>,
+  serialize: Option<bool>,
+  split_operators: Option<bool>,
+  window_size: Option<u32>,
+) -> PreTokenizer {
+  let capitalize = capitalize.unwrap_or(true);
+  let repeat = repeat.unwrap_or(true);
+  let serialize = serialize.unwrap_or(true);
+  let split_operators = split_operators.unwrap_or(true);
+  let window_size = window_size.unwrap_or(16) as usize;
+
+  let mut functionalizer = tk::pre_tokenizers::functionalizer::Functionalizer::new(capitalize, repeat, serialize, split_operators);
+  functionalizer.window_size = window_size;
+
+  PreTokenizer {
+    pretok: Some(Arc::new(RwLock::new(functionalizer.into()))),
+  }
+}

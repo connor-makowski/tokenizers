@@ -8,6 +8,7 @@ import {
   sequenceDecoder,
   stripDecoder,
   wordPieceDecoder,
+  functionalizerDecoder,
 } from '../../'
 
 describe('wordPieceDecoder', () => {
@@ -105,5 +106,17 @@ describe('sequenceDecoder', () => {
     expect(
       sequenceDecoder([ctcDecoder(), metaspaceDecoder()]).decode(['▁', '▁', 'H', 'H', 'i', 'i', '▁', 'y', 'o', 'u']),
     ).toEqual('Hi you')
+  })
+})
+
+describe('functionalizerDecoder', () => {
+  it('instantiates correctly with options', () => {
+    const decoder = functionalizerDecoder(true, true, true, true)
+    expect(decoder.constructor.name).toEqual('Decoder')
+  })
+
+  it('can decode arrays of strings with split tokens', () => {
+    const decoder = functionalizerDecoder(true, true, true, true)
+    expect(decoder.decode(['\u{E100}\u{E000}', 'hello', ' ', '\u{E100}\u{E000}', 'world'])).toEqual('Hello World')
   })
 })

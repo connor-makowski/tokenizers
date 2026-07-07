@@ -31,11 +31,7 @@ export declare class Encoding {
   charToToken(pos: number, seqId?: number | undefined | null): number | null
   charToWord(pos: number, seqId?: number | undefined | null): number | null
   pad(length: number, options?: PaddingOptions | undefined | null): void
-  truncate(
-    length: number,
-    stride?: number | undefined | null,
-    direction?: string | TruncationDirection | undefined | null,
-  ): void
+  truncate(length: number, stride?: number | undefined | null, direction?: string | TruncationDirection | undefined | null): void
   wordToTokens(word: number, seqId?: number | undefined | null): [number, number] | null | undefined
   wordToChars(word: number, seqId?: number | undefined | null): [number, number] | null | undefined
   tokenToChars(token: number): [number, number] | null | undefined
@@ -46,7 +42,9 @@ export declare class Encoding {
 }
 export type JsEncoding = Encoding
 
-export declare class Model {}
+export declare class Model {
+
+}
 
 /** Normalizer */
 export declare class Normalizer {
@@ -58,7 +56,9 @@ export declare class PreTokenizer {
   preTokenizeString(sequence: string): [string, [number, number]][]
 }
 
-export declare class Processor {}
+export declare class Processor {
+
+}
 
 export declare class Tokenizer {
   constructor(model: Model)
@@ -70,11 +70,7 @@ export declare class Tokenizer {
   save(path: string, pretty?: boolean | undefined | null): void
   addAddedTokens(tokens: Array<AddedToken>): number
   addTokens(tokens: Array<string>): number
-  encode(
-    sentence: InputSequence,
-    pair?: InputSequence | null,
-    encodeOptions?: EncodeOptions | undefined | null,
-  ): Promise<JsEncoding>
+  encode(sentence: InputSequence, pair?: InputSequence | null, encodeOptions?: EncodeOptions | undefined | null): Promise<JsEncoding>
   encodeBatch(sentences: EncodeInput[], encodeOptions?: EncodeOptions | undefined | null): Promise<JsEncoding[]>
   decode(ids: Array<number>, skipSpecialTokens: boolean): Promise<string>
   decodeBatch(ids: Array<Array<number>>, skipSpecialTokens: boolean): Promise<string[]>
@@ -95,14 +91,12 @@ export declare class Tokenizer {
   tokenToId(token: string): number | null
   train(files: Array<string>): void
   runningTasks(): number
-  postProcess(
-    encoding: Encoding,
-    pair?: Encoding | undefined | null,
-    addSpecialTokens?: boolean | undefined | null,
-  ): Encoding
+  postProcess(encoding: Encoding, pair?: Encoding | undefined | null, addSpecialTokens?: boolean | undefined | null): Encoding
 }
 
-export declare class Trainer {}
+export declare class Trainer {
+
+}
 
 export declare class Unigram {
   static init(vocab: Array<[string, number]>, options?: UnigramOptions | undefined | null): Model
@@ -166,20 +160,13 @@ export declare function byteFallbackDecoder(): Decoder
 export declare function byteLevelAlphabet(): Array<string>
 
 /** byte_level(addPrefixSpace: bool = true, useRegex: bool = true) */
-export declare function byteLevelPreTokenizer(
-  addPrefixSpace?: boolean | undefined | null,
-  useRegex?: boolean | undefined | null,
-): PreTokenizer
+export declare function byteLevelPreTokenizer(addPrefixSpace?: boolean | undefined | null, useRegex?: boolean | undefined | null): PreTokenizer
 
 export declare function byteLevelProcessing(trimOffsets?: boolean | undefined | null): Processor
 
 export declare function charDelimiterSplit(delimiter: string): PreTokenizer
 
-export declare function ctcDecoder(
-  padToken?: string = '<pad>',
-  wordDelimiterToken?: string | undefined | null,
-  cleanup?: boolean | undefined | null,
-): Decoder
+export declare function ctcDecoder(padToken?: string = '<pad>', wordDelimiterToken?: string | undefined | null, cleanup?: boolean | undefined | null): Decoder
 
 export declare function digitsPreTokenizer(individualDigits?: boolean | undefined | null): PreTokenizer
 
@@ -187,6 +174,10 @@ export interface EncodeOptions {
   isPretokenized?: boolean
   addSpecialTokens?: boolean
 }
+
+export declare function functionalizerDecoder(capitalize?: boolean | undefined | null, repeat?: boolean | undefined | null, serialize?: boolean | undefined | null, splitOperators?: boolean | undefined | null): Decoder
+
+export declare function functionalizerPreTokenizer(capitalize?: boolean | undefined | null, repeat?: boolean | undefined | null, serialize?: boolean | undefined | null, splitOperators?: boolean | undefined | null, windowSize?: number | undefined | null): PreTokenizer
 
 export declare function fuseDecoder(): Decoder
 
@@ -200,27 +191,16 @@ export declare const enum JsSplitDelimiterBehavior {
   Isolated = 'Isolated',
   MergedWithPrevious = 'MergedWithPrevious',
   MergedWithNext = 'MergedWithNext',
-  Contiguous = 'Contiguous',
+  Contiguous = 'Contiguous'
 }
 
 export declare function lowercase(): Normalizer
 
-export declare function mergeEncodings(
-  encodings: Array<Encoding>,
-  growingOffsets?: boolean | undefined | null,
-): Encoding
+export declare function mergeEncodings(encodings: Array<Encoding>, growingOffsets?: boolean | undefined | null): Encoding
 
-export declare function metaspaceDecoder(
-  replacement?: string = '▁',
-  prependScheme?: prepend_scheme = 'always',
-  split?: split = true,
-): Decoder
+export declare function metaspaceDecoder(replacement?: string = '▁', prependScheme?: prepend_scheme = 'always', split?: split = true): Decoder
 
-export declare function metaspacePreTokenizer(
-  replacement?: string = '▁',
-  prependScheme?: prepend_scheme = 'always',
-  split?: split = true,
-): PreTokenizer
+export declare function metaspacePreTokenizer(replacement?: string = '▁', prependScheme?: prepend_scheme = 'always', split?: split = true): PreTokenizer
 
 export declare function nfcNormalizer(): Normalizer
 
@@ -234,7 +214,7 @@ export declare function nmt(): Normalizer
 
 export declare const enum PaddingDirection {
   Left = 0,
-  Right = 1,
+  Right = 1
 }
 
 export interface PaddingOptions {
@@ -256,12 +236,7 @@ export declare function replace(pattern: string, content: string): Normalizer
 
 export declare function replaceDecoder(pattern: string, content: string): Decoder
 
-export declare function robertaProcessing(
-  sep: [string, number],
-  cls: [string, number],
-  trimOffsets?: boolean | undefined | null,
-  addPrefixSpace?: boolean | undefined | null,
-): Processor
+export declare function robertaProcessing(sep: [string, number], cls: [string, number], trimOffsets?: boolean | undefined | null, addPrefixSpace?: boolean | undefined | null): Processor
 
 export declare function sequenceDecoder(decoders: Array<Decoder>): Decoder
 
@@ -271,36 +246,21 @@ export declare function sequencePreTokenizer(preTokenizers: Array<PreTokenizer>)
 
 export declare function sequenceProcessing(processors: Array<Processor>): Processor
 
-export declare function slice(
-  s: string,
-  beginIndex?: number | undefined | null,
-  endIndex?: number | undefined | null,
-): string
+export declare function slice(s: string, beginIndex?: number | undefined | null, endIndex?: number | undefined | null): string
 
-export declare function splitPreTokenizer(
-  pattern: string,
-  behavior: string,
-  invert?: boolean | undefined | null,
-): PreTokenizer
+export declare function splitPreTokenizer(pattern: string, behavior: string, invert?: boolean | undefined | null): PreTokenizer
 
 export declare function stripAccentsNormalizer(): Normalizer
 
 export declare function stripDecoder(content: string, left: number, right: number): Decoder
 
-export declare function stripNormalizer(
-  left?: boolean | undefined | null,
-  right?: boolean | undefined | null,
-): Normalizer
+export declare function stripNormalizer(left?: boolean | undefined | null, right?: boolean | undefined | null): Normalizer
 
-export declare function templateProcessing(
-  single: string,
-  pair?: string | undefined | null,
-  specialTokens?: Array<[string, number]> | undefined | null,
-): Processor
+export declare function templateProcessing(single: string, pair?: string | undefined | null, specialTokens?: Array<[string, number]> | undefined | null): Processor
 
 export declare const enum TruncationDirection {
   Left = 'Left',
-  Right = 'Right',
+  Right = 'Right'
 }
 
 export interface TruncationOptions {
@@ -313,7 +273,7 @@ export interface TruncationOptions {
 export declare const enum TruncationStrategy {
   LongestFirst = 'LongestFirst',
   OnlyFirst = 'OnlyFirst',
-  OnlySecond = 'OnlySecond',
+  OnlySecond = 'OnlySecond'
 }
 
 export interface UnigramOptions {
