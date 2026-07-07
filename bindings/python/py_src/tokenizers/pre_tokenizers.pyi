@@ -103,6 +103,50 @@ class CharDelimiterSplit(PreTokenizer):
     def delimiter(self, /, delimiter: str) -> None: ...
 
 @final
+class Functionalizer(PreTokenizer):
+    """
+    Functionalizer pre-tokenizer
+    
+    Args:
+        capitalize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+            Whether to emit CAPITALIZE instructions and lowercase the base.
+        repeat (:obj:`bool`, `optional`, defaults to :obj:`True`):
+            Whether to emit REPEAT instructions and collapse runs of 3+ identical characters.
+        serialize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+            Whether to emit SERIALIZE instructions and strip combining diacritical marks.
+        split_operators (:obj:`bool`, `optional`, defaults to :obj:`True`):
+            Whether to split the decomposed operators into separate tokens.
+    
+    Example::
+    
+        >>> from tokenizers.pre_tokenizers import Functionalizer
+        >>> pre_tokenizer = Functionalizer(capitalize=True, repeat=True, serialize=True, split_operators=True)
+        >>> pre_tokenizer.pre_tokenize_str("Hello")
+        [('\uE100', (0, 1)), ('hello', (0, 5))]
+    """
+    def __new__(cls, /, capitalize: bool = True, repeat: bool = True, serialize: bool = True, split_operators: bool = True, window_size: int = 16) -> Functionalizer: ...
+    @property
+    def capitalize(self, /) -> bool: ...
+    @capitalize.setter
+    def capitalize(self, /, capitalize: bool) -> None: ...
+    @property
+    def repeat(self, /) -> bool: ...
+    @repeat.setter
+    def repeat(self, /, repeat: bool) -> None: ...
+    @property
+    def serialize(self, /) -> bool: ...
+    @serialize.setter
+    def serialize(self, /, serialize: bool) -> None: ...
+    @property
+    def split_operators(self, /) -> bool: ...
+    @split_operators.setter
+    def split_operators(self, /, split_operators: bool) -> None: ...
+    @property
+    def window_size(self, /) -> int: ...
+    @window_size.setter
+    def window_size(self, /, window_size: int) -> None: ...
+
+@final
 class Digits(PreTokenizer):
     """
     This pre-tokenizer simply splits using the digits in separate tokens

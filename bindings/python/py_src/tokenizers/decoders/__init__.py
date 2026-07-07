@@ -6,6 +6,7 @@ ByteLevel = decoders.ByteLevel
 Replace = decoders.Replace
 WordPiece = decoders.WordPiece
 ByteFallback = decoders.ByteFallback
+Functionalizer = decoders.Functionalizer
 Fuse = decoders.Fuse
 Strip = decoders.Strip
 Metaspace = decoders.Metaspace

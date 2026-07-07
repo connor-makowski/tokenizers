@@ -196,6 +196,46 @@ class Decoder:
         """
 
 @final
+class Functionalizer(Decoder):
+    """
+    Functionalizer Decoder
+    
+    Args:
+        capitalize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+            Whether to reconstruct original case via CAPITALIZE modifiers.
+        repeat (:obj:`bool`, `optional`, defaults to :obj:`True`):
+            Whether to expand REPEAT modifiers back to the full character run.
+        serialize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+            Whether to recompose diacritical marks via SERIALIZE modifiers.
+        split_operators (:obj:`bool`, `optional`, defaults to :obj:`True`):
+            Whether to support split tokens/operators.
+    
+    Example::
+    
+        >>> from tokenizers.decoders import Functionalizer
+        >>> decoder = Functionalizer()
+        >>> decoder.decode(["\uE100", "hello", " ", "\uE100", "world"])
+        'Hello World'
+    """
+    def __new__(cls, /, capitalize: bool = True, repeat: bool = True, serialize: bool = True, split_operators: bool = True) -> Functionalizer: ...
+    @property
+    def capitalize(self, /) -> bool: ...
+    @capitalize.setter
+    def capitalize(self, /, capitalize: bool) -> None: ...
+    @property
+    def repeat(self, /) -> bool: ...
+    @repeat.setter
+    def repeat(self, /, repeat: bool) -> None: ...
+    @property
+    def serialize(self, /) -> bool: ...
+    @serialize.setter
+    def serialize(self, /, serialize: bool) -> None: ...
+    @property
+    def split_operators(self, /) -> bool: ...
+    @split_operators.setter
+    def split_operators(self, /, split_operators: bool) -> None: ...
+
+@final
 class Fuse(Decoder):
     """
     Fuse Decoder

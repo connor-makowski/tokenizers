@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tk::normalizer::SplitDelimiterBehavior;
 use tk::pre_tokenizers::bert::BertPreTokenizer;
 use tk::pre_tokenizers::byte_level::ByteLevel;
+use tk::pre_tokenizers::functionalizer::Functionalizer;
 use tk::pre_tokenizers::delimiter::CharDelimiterSplit;
 use tk::pre_tokenizers::digits::Digits;
 use tk::pre_tokenizers::fixed_length::FixedLength;
@@ -98,6 +99,10 @@ impl PyPreTokenizer {
                         }
                         PreTokenizerWrapper::FixedLength(_) => {
                             Py::new(py, (PyFixedLength {}, base))?
+                                .into_any()
+                        }
+                        PreTokenizerWrapper::Functionalizer(_) => {
+                            Py::new(py, (PyFunctionalizer {}, base))?
                                 .into_any()
                         }
                     },
@@ -825,6 +830,103 @@ impl PyDigits {
     }
 }
 
+/// Functionalizer pre-tokenizer
+///
+/// Args:
+///     capitalize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to emit CAPITALIZE instructions and lowercase the base.
+///     repeat (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to emit REPEAT instructions and collapse runs of 3+ identical characters.
+///     serialize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to emit SERIALIZE instructions and strip combining diacritical marks.
+///     split_operators (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to split the decomposed operators into separate tokens.
+///
+/// Example::
+///
+///     >>> from tokenizers.pre_tokenizers import Functionalizer
+///     >>> pre_tokenizer = Functionalizer(capitalize=True, repeat=True, serialize=True, split_operators=True)
+///     >>> pre_tokenizer.pre_tokenize_str("Hello")
+///     [('\uE100', (0, 1)), ('hello', (0, 5))]
+///
+#[pyclass(extends=PyPreTokenizer, module = "tokenizers.pre_tokenizers", name = "Functionalizer")]
+pub struct PyFunctionalizer {}
+#[pymethods]
+impl PyFunctionalizer {
+    #[getter]
+    fn get_capitalize(self_: PyRef<Self>) -> bool {
+        getter!(self_, Functionalizer, capitalize)
+    }
+
+    #[setter]
+    fn set_capitalize(self_: PyRef<Self>, capitalize: bool) {
+        setter!(self_, Functionalizer, capitalize, capitalize);
+    }
+
+    #[getter]
+    fn get_repeat(self_: PyRef<Self>) -> bool {
+        getter!(self_, Functionalizer, repeat)
+    }
+
+    #[setter]
+    fn set_repeat(self_: PyRef<Self>, repeat: bool) {
+        setter!(self_, Functionalizer, repeat, repeat);
+    }
+
+    #[getter]
+    fn get_serialize(self_: PyRef<Self>) -> bool {
+        getter!(self_, Functionalizer, serialize)
+    }
+
+    #[setter]
+    fn set_serialize(self_: PyRef<Self>, serialize: bool) {
+        setter!(self_, Functionalizer, serialize, serialize);
+    }
+
+    #[getter]
+    fn get_split_operators(self_: PyRef<Self>) -> bool {
+        getter!(self_, Functionalizer, split_operators)
+    }
+
+    #[setter]
+    fn set_split_operators(self_: PyRef<Self>, split_operators: bool) {
+        setter!(self_, Functionalizer, split_operators, split_operators);
+    }
+
+    #[getter]
+    fn get_window_size(self_: PyRef<Self>) -> usize {
+        getter!(self_, Functionalizer, window_size)
+    }
+
+    #[setter]
+    fn set_window_size(self_: PyRef<Self>, window_size: usize) {
+        setter!(self_, Functionalizer, window_size, window_size);
+    }
+
+    #[new]
+    #[pyo3(
+        signature = (capitalize = true, repeat = true, serialize = true, split_operators = true, window_size = 16),
+        text_signature = "(self, capitalize=True, repeat=True, serialize=True, split_operators=True, window_size=16)"
+    )]
+    fn new(
+        capitalize: bool,
+        repeat: bool,
+        serialize: bool,
+        split_operators: bool,
+        window_size: usize,
+    ) -> PyClassInitializer<Self> {
+        let mut functionalizer = Functionalizer::new(
+            capitalize,
+            repeat,
+            serialize,
+            split_operators,
+        );
+        functionalizer.window_size = window_size;
+        PyClassInitializer::<PyPreTokenizer>::from(PyPreTokenizer::from(functionalizer))
+        .add_subclass(PyFunctionalizer {})
+    }
+}
+
 /// This pre-tokenizer splits the text into fixed length chunks as used
 /// [here](https://www.biorxiv.org/content/10.1101/2023.01.11.523679v1.full)
 ///
@@ -1059,6 +1161,8 @@ pub mod pre_tokenizers {
     #[pymodule_export]
     pub use super::PyCharDelimiterSplit;
     #[pymodule_export]
+    pub use super::PyFunctionalizer;
+    #[pymodule_export]
     pub use super::PyDigits;
     #[pymodule_export]
     pub use super::PyFixedLength;
@@ -1083,6 +1187,7 @@ pub mod pre_tokenizers {
 #[cfg(test)]
 mod test {
     use pyo3::prelude::*;
+    use tk::pre_tokenizers::functionalizer::Functionalizer;
     use tk::pre_tokenizers::sequence::Sequence;
     use tk::pre_tokenizers::whitespace::{Whitespace, WhitespaceSplit};
     use tk::pre_tokenizers::PreTokenizerWrapper;
@@ -1097,6 +1202,10 @@ mod test {
             let py_norm = PyPreTokenizer::new(Whitespace {}.into());
             let py_wsp = py_norm.get_as_subtype(py).unwrap();
             assert_eq!("Whitespace", py_wsp.bind(py).get_type().qualname().unwrap());
+
+            let py_norm = PyPreTokenizer::new(Functionalizer::default().into());
+            let py_dec = py_norm.get_as_subtype(py).unwrap();
+            assert_eq!("Functionalizer", py_dec.bind(py).get_type().qualname().unwrap());
         })
     }
 

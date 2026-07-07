@@ -12,6 +12,7 @@ use tk::decoders::bpe::BPEDecoder;
 use tk::decoders::byte_fallback::ByteFallback;
 use tk::decoders::byte_level::ByteLevel;
 use tk::decoders::ctc::CTC;
+use tk::decoders::functionalizer::FunctionalizerDecoder;
 use tk::decoders::fuse::Fuse;
 use tk::decoders::metaspace::{Metaspace, PrependScheme};
 use tk::decoders::sequence::Sequence;
@@ -64,6 +65,9 @@ impl PyDecoder {
                 DecoderWrapper::CTC(_) => Py::new(py, (PyCTCDecoder {}, base))?.into_any(),
                 DecoderWrapper::Sequence(_) => {
                     Py::new(py, (PySequenceDecoder {}, base))?.into_any()
+                }
+                DecoderWrapper::Functionalizer(_) => {
+                    Py::new(py, (PyFunctionalizerDec {}, base))?.into_any()
                 }
             },
         })
@@ -517,6 +521,90 @@ impl PyBPEDecoder {
     }
 }
 
+/// Functionalizer Decoder
+///
+/// Args:
+///     capitalize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to reconstruct original case via CAPITALIZE modifiers.
+///     repeat (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to expand REPEAT modifiers back to the full character run.
+///     serialize (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to recompose diacritical marks via SERIALIZE modifiers.
+///     split_operators (:obj:`bool`, `optional`, defaults to :obj:`True`):
+///         Whether to support split tokens/operators.
+///
+/// Example::
+///
+///     >>> from tokenizers.decoders import Functionalizer
+///     >>> decoder = Functionalizer()
+///     >>> decoder.decode(["\uE100", "hello", " ", "\uE100", "world"])
+///     'Hello World'
+///
+#[pyclass(extends=PyDecoder, module = "tokenizers.decoders", name = "Functionalizer")]
+pub struct PyFunctionalizerDec {}
+#[pymethods]
+impl PyFunctionalizerDec {
+    #[getter]
+    fn get_capitalize(self_: PyRef<Self>) -> bool {
+        getter!(self_, Functionalizer, capitalize)
+    }
+
+    #[setter]
+    fn set_capitalize(self_: PyRef<Self>, capitalize: bool) {
+        setter!(self_, Functionalizer, capitalize, capitalize);
+    }
+
+    #[getter]
+    fn get_repeat(self_: PyRef<Self>) -> bool {
+        getter!(self_, Functionalizer, repeat)
+    }
+
+    #[setter]
+    fn set_repeat(self_: PyRef<Self>, repeat: bool) {
+        setter!(self_, Functionalizer, repeat, repeat);
+    }
+
+    #[getter]
+    fn get_serialize(self_: PyRef<Self>) -> bool {
+        getter!(self_, Functionalizer, serialize)
+    }
+
+    #[setter]
+    fn set_serialize(self_: PyRef<Self>, serialize: bool) {
+        setter!(self_, Functionalizer, serialize, serialize);
+    }
+
+    #[getter]
+    fn get_split_operators(self_: PyRef<Self>) -> bool {
+        getter!(self_, Functionalizer, split_operators)
+    }
+
+    #[setter]
+    fn set_split_operators(self_: PyRef<Self>, split_operators: bool) {
+        setter!(self_, Functionalizer, split_operators, split_operators);
+    }
+
+    #[new]
+    #[pyo3(
+        signature = (capitalize = true, repeat = true, serialize = true, split_operators = true),
+        text_signature = "(self, capitalize=True, repeat=True, serialize=True, split_operators=True)"
+    )]
+    fn new(
+        capitalize: bool,
+        repeat: bool,
+        serialize: bool,
+        split_operators: bool,
+    ) -> PyClassInitializer<Self> {
+        PyClassInitializer::<PyDecoder>::from(PyDecoder::from(FunctionalizerDecoder::new(
+            capitalize,
+            repeat,
+            serialize,
+            split_operators,
+        )))
+        .add_subclass(PyFunctionalizerDec {})
+    }
+}
+
 /// CTC Decoder
 ///
 /// Args:
@@ -742,6 +830,8 @@ pub mod decoders {
     #[pymodule_export]
     pub use super::PyMetaspaceDec;
     #[pymodule_export]
+    pub use super::PyFunctionalizerDec;
+    #[pymodule_export]
     pub use super::PyReplaceDec;
     #[pymodule_export]
     pub use super::PySequenceDecoder;
@@ -893,6 +983,7 @@ mod test {
     use std::sync::{Arc, RwLock};
 
     use pyo3::prelude::*;
+    use tk::decoders::functionalizer::FunctionalizerDecoder;
     use tk::decoders::metaspace::Metaspace;
     use tk::decoders::DecoderWrapper;
 
@@ -904,6 +995,10 @@ mod test {
             let py_dec = PyDecoder::new(Metaspace::default().into());
             let py_meta = py_dec.get_as_subtype(py).unwrap();
             assert_eq!("Metaspace", py_meta.bind(py).get_type().qualname().unwrap());
+
+            let py_dec = PyDecoder::new(FunctionalizerDecoder::default().into());
+            let py_decomp = py_dec.get_as_subtype(py).unwrap();
+            assert_eq!("Functionalizer", py_decomp.bind(py).get_type().qualname().unwrap());
         })
     }
 
