@@ -4,6 +4,7 @@ pub mod delimiter;
 pub mod digits;
 pub mod fixed_length;
 pub mod metaspace;
+pub mod functionalizer;
 pub mod punctuation;
 pub mod sequence;
 pub mod split;
@@ -18,6 +19,7 @@ use crate::pre_tokenizers::delimiter::CharDelimiterSplit;
 use crate::pre_tokenizers::digits::Digits;
 use crate::pre_tokenizers::fixed_length::FixedLength;
 use crate::pre_tokenizers::metaspace::Metaspace;
+use crate::pre_tokenizers::functionalizer::Functionalizer;
 use crate::pre_tokenizers::punctuation::Punctuation;
 use crate::pre_tokenizers::sequence::Sequence;
 use crate::pre_tokenizers::split::Split;
@@ -40,6 +42,7 @@ pub enum PreTokenizerWrapper {
     Digits(Digits),
     UnicodeScripts(UnicodeScripts),
     FixedLength(FixedLength),
+    Functionalizer(Functionalizer),
 }
 
 impl PreTokenizer for PreTokenizerWrapper {
@@ -57,6 +60,7 @@ impl PreTokenizer for PreTokenizerWrapper {
             Self::Digits(wspt) => wspt.pre_tokenize(normalized),
             Self::UnicodeScripts(us) => us.pre_tokenize(normalized),
             Self::FixedLength(fl) => fl.pre_tokenize(normalized),
+            Self::Functionalizer(m) => m.pre_tokenize(normalized),
         }
     }
 }
@@ -87,6 +91,7 @@ impl<'de> Deserialize<'de> for PreTokenizerWrapper {
             Digits,
             UnicodeScripts,
             FixedLength,
+            Functionalizer,
         }
 
         #[derive(Deserialize)]
@@ -111,6 +116,7 @@ impl<'de> Deserialize<'de> for PreTokenizerWrapper {
             Digits(Digits),
             UnicodeScripts(UnicodeScripts),
             FixedLength(FixedLength),
+            Functionalizer(Functionalizer),
         }
 
         let helper = PreTokenizerHelper::deserialize(deserializer)?;
@@ -161,6 +167,9 @@ impl<'de> Deserialize<'de> for PreTokenizerWrapper {
                     EnumType::FixedLength => PreTokenizerWrapper::FixedLength(
                         serde_json::from_value(values).map_err(serde::de::Error::custom)?,
                     ),
+                    EnumType::Functionalizer => PreTokenizerWrapper::Functionalizer(
+                        serde_json::from_value(values).map_err(serde::de::Error::custom)?,
+                    ),
                 }
             }
 
@@ -199,6 +208,9 @@ impl<'de> Deserialize<'de> for PreTokenizerWrapper {
                     PreTokenizerUntagged::FixedLength(fixed_length) => {
                         PreTokenizerWrapper::FixedLength(fixed_length)
                     }
+                    PreTokenizerUntagged::Functionalizer(functionalizer) => {
+                        PreTokenizerWrapper::Functionalizer(functionalizer)
+                    }
                 }
             }
         })
@@ -217,6 +229,7 @@ impl_enum_from!(WhitespaceSplit, PreTokenizerWrapper, WhitespaceSplit);
 impl_enum_from!(Digits, PreTokenizerWrapper, Digits);
 impl_enum_from!(UnicodeScripts, PreTokenizerWrapper, UnicodeScripts);
 impl_enum_from!(FixedLength, PreTokenizerWrapper, FixedLength);
+impl_enum_from!(Functionalizer, PreTokenizerWrapper, Functionalizer);
 
 #[cfg(test)]
 mod tests {
