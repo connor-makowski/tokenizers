@@ -2,6 +2,7 @@ pub mod bpe;
 pub mod byte_fallback;
 pub mod ctc;
 pub mod fuse;
+pub mod functionalizer;
 pub mod sequence;
 pub mod strip;
 pub mod wordpiece;
@@ -16,6 +17,7 @@ use crate::decoders::bpe::BPEDecoder;
 use crate::decoders::byte_fallback::ByteFallback;
 use crate::decoders::ctc::CTC;
 use crate::decoders::fuse::Fuse;
+use crate::decoders::functionalizer::FunctionalizerDecoder;
 use crate::decoders::sequence::Sequence;
 use crate::decoders::strip::Strip;
 use crate::decoders::wordpiece::WordPiece;
@@ -37,6 +39,7 @@ pub enum DecoderWrapper {
     Fuse(Fuse),
     Strip(Strip),
     ByteFallback(ByteFallback),
+    Functionalizer(FunctionalizerDecoder),
 }
 
 impl<'de> Deserialize<'de> for DecoderWrapper {
@@ -63,6 +66,7 @@ impl<'de> Deserialize<'de> for DecoderWrapper {
             Fuse,
             Strip,
             ByteFallback,
+            FunctionalizerDecoder,
         }
 
         #[derive(Deserialize)]
@@ -85,6 +89,7 @@ impl<'de> Deserialize<'de> for DecoderWrapper {
             Fuse(Fuse),
             Strip(Strip),
             ByteFallback(ByteFallback),
+            Functionalizer(FunctionalizerDecoder),
         }
 
         let helper = DecoderHelper::deserialize(deserializer).expect("Helper");
@@ -128,6 +133,9 @@ impl<'de> Deserialize<'de> for DecoderWrapper {
                     EnumType::ByteFallback => DecoderWrapper::ByteFallback(
                         serde_json::from_value(values).map_err(serde::de::Error::custom)?,
                     ),
+                    EnumType::FunctionalizerDecoder => DecoderWrapper::Functionalizer(
+                        serde_json::from_value(values).map_err(serde::de::Error::custom)?,
+                    ),
                 }
             }
             DecoderHelper::Legacy(value) => {
@@ -143,6 +151,7 @@ impl<'de> Deserialize<'de> for DecoderWrapper {
                     DecoderUntagged::Fuse(dec) => DecoderWrapper::Fuse(dec),
                     DecoderUntagged::Strip(dec) => DecoderWrapper::Strip(dec),
                     DecoderUntagged::ByteFallback(dec) => DecoderWrapper::ByteFallback(dec),
+                    DecoderUntagged::Functionalizer(dec) => DecoderWrapper::Functionalizer(dec),
                 }
             }
         })
@@ -157,6 +166,7 @@ impl Decoder for DecoderWrapper {
             Self::Metaspace(ms) => ms.decode_chain(tokens),
             Self::WordPiece(wp) => wp.decode_chain(tokens),
             Self::CTC(ctc) => ctc.decode_chain(tokens),
+            Self::Functionalizer(m) => m.decode_chain(tokens),
             Self::Sequence(seq) => seq.decode_chain(tokens),
             Self::Replace(seq) => seq.decode_chain(tokens),
             Self::ByteFallback(bf) => bf.decode_chain(tokens),
@@ -176,6 +186,7 @@ impl_enum_from!(WordPiece, DecoderWrapper, WordPiece);
 impl_enum_from!(CTC, DecoderWrapper, CTC);
 impl_enum_from!(Sequence, DecoderWrapper, Sequence);
 impl_enum_from!(Replace, DecoderWrapper, Replace);
+impl_enum_from!(FunctionalizerDecoder, DecoderWrapper, Functionalizer);
 
 #[cfg(test)]
 mod tests {
